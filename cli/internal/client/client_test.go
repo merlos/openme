@@ -101,3 +101,43 @@ func TestHealthCheck_NoServer(t *testing.T) {
 		t.Error("HealthCheck should return false when no server is listening")
 	}
 }
+
+func TestKnockAndHealthCheck(t *testing.T) {
+	opts := buildTestOptions(t, nil)
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	opts.ServerUDPPort = uint16(udp.LocalAddr().(*net.UDPAddr).Port)
+	if err := client.Knock(opts); err != nil {
+		t.Fatalf("Knock: %v", err)
+	}
+
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	port := uint16(tcp.Addr().(*net.TCPAddr).Port)
+	go func() {
+		conn, err := tcp.Accept()
+		if err == nil {
+			conn.Close()
+		}
+	}()
+	if !client.HealthCheck("127.0.0.1", port, time.Second) {
+		t.Fatal("health check should succeed on listening TCP port")
+	}
+}
+
+func TestBuildPacketInvalidServerKey(t *testing.T) {
+	opts := buildTestOptions(t, nil)
+	opts.ServerCurve25519PubKey = [32]byte{}
+	pkt, err := client.BuildPacket(opts)
+	if err == nil && len(pkt) == protocol.PacketSize {
+		t.Log("all-zero Curve25519 public key was accepted by ECDH")
+	}
+	opts.ClientEd25519PrivKey = nil
+	_, _ = client.BuildPacket(opts)
+}

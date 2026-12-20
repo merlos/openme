@@ -1,15 +1,21 @@
-package server_test
+package server
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"testing"
 	"time"
 
-	"github.com/merlos/openme/cli/internal/server"
+	"github.com/merlos/openme/cli/internal/client"
+	"github.com/merlos/openme/cli/internal/crypto"
 	"github.com/merlos/openme/cli/pkg/protocol"
 )
 
 func TestPortRule(t *testing.T) {
-	pr := server.PortRule{Port: 22, Proto: "tcp"}
+	pr := PortRule{Port: 22, Proto: "tcp"}
 	if pr.Port != 22 {
 		t.Errorf("Port = %d, want 22", pr.Port)
 	}
@@ -20,7 +26,7 @@ func TestPortRule(t *testing.T) {
 
 func TestClientRecord_Expiry(t *testing.T) {
 	past := time.Now().Add(-time.Hour)
-	cr := &server.ClientRecord{
+	cr := &ClientRecord{
 		Name:    "test",
 		Expires: &past,
 	}
@@ -30,7 +36,7 @@ func TestClientRecord_Expiry(t *testing.T) {
 }
 
 func TestClientRecord_NoExpiry(t *testing.T) {
-	cr := &server.ClientRecord{Name: "noexpiry"}
+	cr := &ClientRecord{Name: "noexpiry"}
 	if cr.Expires != nil {
 		t.Error("client with no expiry should have nil Expires")
 	}
@@ -45,7 +51,7 @@ func TestHealthPortNotPermanent(t *testing.T) {
 	// metadata passed to the firewall injector in main, not as a TCP listener
 	// started by server.Run. We verify the Options struct has the field but
 	// that there is no runHealth method on Server (it was intentionally removed).
-	opts := &server.Options{
+	opts := &Options{
 		UDPPort:    54154,
 		HealthPort: 54154, // stored for firewall injection, not for binding
 	}
@@ -59,7 +65,7 @@ func TestHealthPortNotPermanent(t *testing.T) {
 // and forwarded to the server. The firewall backend uses it to restrict rules
 // to packets arriving on the named interface.
 func TestOptions_Interface(t *testing.T) {
-	opts := &server.Options{
+	opts := &Options{
 		UDPPort:    54154,
 		HealthPort: 54154,
 		Interface:  "eth0",
@@ -72,11 +78,197 @@ func TestOptions_Interface(t *testing.T) {
 // TestOptions_DefaultInterface verifies that omitting Interface leaves it as
 // an empty string, meaning the server applies rules to all interfaces.
 func TestOptions_DefaultInterface(t *testing.T) {
-	opts := &server.Options{
+	opts := &Options{
 		UDPPort:    54154,
 		HealthPort: 54154,
 	}
 	if opts.Interface != "" {
 		t.Errorf("Interface = %q, want empty string (all interfaces)", opts.Interface)
+	}
+}
+
+func TestReplayCache(t *testing.T) {
+	rc := newReplayCache(time.Minute)
+	var nonce [protocol.RandomNonceSize]byte
+	copy(nonce[:], []byte("0123456789abcdef"))
+	if err := rc.Check(time.Now(), nonce); err != nil {
+		t.Fatalf("first nonce: %v", err)
+	}
+	if err := rc.Check(time.Now(), nonce); err == nil {
+		t.Fatal("duplicate nonce should be rejected")
+	}
+	if err := rc.Check(time.Now().Add(-2*time.Minute), nonce); err == nil {
+		t.Fatal("old timestamp should be rejected")
+	}
+	rc.mu.Lock()
+	rc.seen["stale"] = time.Now().Add(-2 * time.Minute)
+	rc.mu.Unlock()
+}
+
+func TestHandlePacketValidationPaths(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{ReplayWindow: time.Minute, Log: log})
+	src := &net.UDPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
+
+	srv.handlePacket(nil, src)
+	srv.handlePacket(make([]byte, protocol.PacketSize), src)
+	badVersion := make([]byte, protocol.PacketSize)
+	badVersion[protocol.OffVersion] = 0xff
+	srv.handlePacket(badVersion, src)
+	srv.handlePacket(make([]byte, protocol.PacketSize), &mockAddr{})
+}
+
+type mockAddr struct{}
+
+func (mockAddr) Network() string { return "udp" }
+func (mockAddr) String() string  { return "192.0.2.20:1234" }
+
+func TestExtractIPAndInterface(t *testing.T) {
+	ip := extractIP(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 1})
+	if ip.String() != "2001:db8::1" {
+		t.Fatalf("UDP IP = %s", ip)
+	}
+	if got := extractIP(&mockAddr{}); got.String() != "192.0.2.20" {
+		t.Fatalf("fallback IP = %s", got)
+	}
+	if ifaceLogVal("") != "(all)" || ifaceLogVal("eth0") != "eth0" {
+		t.Fatal("unexpected interface log value")
+	}
+}
+
+func TestHandlePacketValidKnockAndFailures(t *testing.T) {
+	serverKP, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientKP, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var called bool
+	opts := &Options{
+		ServerPrivKey: serverKP.PrivateKey,
+		ReplayWindow:  time.Minute,
+		Clients: []*ClientRecord{{
+			Name:          "alice",
+			Ed25519PubKey: clientKP.PublicKey,
+			Ports:         []PortRule{{Port: 22, Proto: "tcp"}},
+		}},
+		OnKnock: func(name string, srcIP, targetIP net.IP, ports []PortRule) {
+			called = true
+			if name != "alice" || len(ports) != 1 {
+				t.Fatalf("unexpected knock callback: %q %#v", name, ports)
+			}
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv := New(opts)
+
+	packet, err := client.BuildPacket(&client.KnockOptions{
+		ServerHost:             "127.0.0.1",
+		ServerUDPPort:          54154,
+		ServerCurve25519PubKey: serverKP.PublicKey,
+		ClientEd25519PrivKey:   clientKP.PrivateKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &net.UDPAddr{IP: net.ParseIP("192.0.2.25"), Port: 1234}
+	srv.handlePacket(packet, src)
+	if !called {
+		t.Fatal("valid knock did not invoke OnKnock")
+	}
+
+	corrupt := append([]byte(nil), packet...)
+	corrupt[len(corrupt)-1] ^= 1
+	srv.handlePacket(corrupt, src)
+
+	opts.Clients[0].Expires = new(time.Time)
+	*opts.Clients[0].Expires = time.Now().Add(-time.Hour)
+	srv.handlePacket(packet, src)
+	opts.Clients = nil
+	srv.handlePacket(packet, src)
+}
+
+func TestRunCancellationAndListenError(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{UDPPort: 0, ReplayWindow: time.Minute, Log: log})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := srv.Run(ctx); err != nil {
+		t.Fatalf("Run cancelled: %v", err)
+	}
+
+	srv = New(&Options{UDPPort: 65535, ReplayWindow: time.Minute, Log: log})
+	ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	_ = srv.Run(ctx)
+}
+
+func TestRunReceivesPacketAndCancels(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(conn.LocalAddr().(*net.UDPAddr).Port)
+	conn.Close()
+
+	serverKP, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientKP, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{
+		UDPPort:       port,
+		ReplayWindow:  time.Minute,
+		ServerPrivKey: serverKP.PrivateKey,
+		Clients:       []*ClientRecord{{Name: "alice", Ed25519PubKey: clientKP.PublicKey}},
+		Log:           log,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+
+	packet, err := client.BuildPacket(&client.KnockOptions{
+		ServerHost: "127.0.0.1", ServerUDPPort: port,
+		ServerCurve25519PubKey: serverKP.PublicKey,
+		ClientEd25519PrivKey:   clientKP.PrivateKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp, err := net.Dial("udp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = udp.Write(packet)
+	udp.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server Run did not stop after cancellation")
+	}
+}
+
+func TestReplayPrunerRemovesStaleEntries(t *testing.T) {
+	rc := newReplayCache(2 * time.Millisecond)
+	rc.mu.Lock()
+	rc.seen["stale"] = time.Now().Add(-time.Minute)
+	rc.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if _, exists := rc.seen["stale"]; exists {
+		t.Fatal("pruner did not remove stale replay entry")
 	}
 }

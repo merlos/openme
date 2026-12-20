@@ -100,6 +100,9 @@ func ECDHSharedSecret(localPriv [Curve25519KeySize]byte, remotePub [Curve25519Ke
 // Encrypt encrypts plaintext using ChaCha20-Poly1305 with the given 32-byte key and nonce.
 // Returns ciphertext+tag. The nonce must be exactly chacha20poly1305.NonceSize (12) bytes.
 func Encrypt(key, nonce, plaintext []byte) ([]byte, error) {
+	if len(nonce) != chacha20poly1305.NonceSize {
+		return nil, fmt.Errorf("invalid nonce length: got %d, want %d", len(nonce), chacha20poly1305.NonceSize)
+	}
 	aead, err := chacha20poly1305.New(key)
 	if err != nil {
 		return nil, fmt.Errorf("creating AEAD cipher: %w", err)
@@ -110,6 +113,9 @@ func Encrypt(key, nonce, plaintext []byte) ([]byte, error) {
 // Decrypt decrypts ciphertext using ChaCha20-Poly1305 with the given key and nonce.
 // Returns an error if authentication fails (tampered data or wrong key).
 func Decrypt(key, nonce, ciphertext []byte) ([]byte, error) {
+	if len(nonce) != chacha20poly1305.NonceSize {
+		return nil, fmt.Errorf("invalid nonce length: got %d, want %d", len(nonce), chacha20poly1305.NonceSize)
+	}
 	aead, err := chacha20poly1305.New(key)
 	if err != nil {
 		return nil, fmt.Errorf("creating AEAD cipher: %w", err)

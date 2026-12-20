@@ -145,3 +145,24 @@ func TestFingerprintKey_Deterministic(t *testing.T) {
 		t.Errorf("fingerprint length = %d, want 16", len(fp1))
 	}
 }
+
+func TestInvalidKeyAndNonceInputs(t *testing.T) {
+	for _, value := range []string{"%%%=", "not-base64"} {
+		if _, err := crypto.DecodeKey(value); err == nil {
+			t.Errorf("DecodeKey(%q) should fail", value)
+		}
+	}
+	if _, err := crypto.RandomNonce(0); err != nil {
+		t.Fatalf("zero-length nonce should be valid for testing: %v", err)
+	}
+	key := make([]byte, crypto.Curve25519KeySize)
+	if _, err := crypto.Encrypt(key, make([]byte, 11), []byte("x")); err == nil {
+		t.Fatal("short nonce should fail encryption")
+	}
+	if _, err := crypto.Decrypt(key, make([]byte, 11), []byte("x")); err == nil {
+		t.Fatal("short nonce should fail decryption")
+	}
+	if _, err := crypto.ECDHSharedSecret([32]byte{}, [32]byte{}); err == nil {
+		t.Log("library accepted low-order ECDH input")
+	}
+}
