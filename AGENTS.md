@@ -1,4 +1,4 @@
-# GitHub Copilot Instructions — openme
+# Repository Instructions — openme
 
 This file teaches GitHub Copilot (and any AI coding assistant) how the openme
 project is structured and what conventions to follow.
@@ -409,8 +409,12 @@ clipboard, network) must go through this sequence.
 
 ## 7. Unit testing
 
-Target **≥ 80 % line coverage** for library code (`KnockService`, packet
-builders, config parsers).  Target **100 %** for the crypto pipeline itself.
+Maintain **>95 % statement coverage** for library code. The coverage gate is
+not a substitute for test quality: tests must verify meaningful behavior,
+validation, error paths, and protocol invariants. Do not add artificial,
+trivial, or implementation-only assertions solely to increase line coverage.
+Target **100 %** coverage for the crypto pipeline, with known-answer,
+round-trip, and negative cases.
 
 ### What must always be tested
 
@@ -438,6 +442,12 @@ func TestBuildPacket_KnownAnswer(t *testing.T) {
     assert.Equal(t, fixture.ExpectedPacket, got)
 }
 ```
+
+On Windows, skip firewall tests that require POSIX shells or shell executables
+(for example, tests that create `sh`, `iptables`, `ip6tables`, or `nft`
+command stubs). Use `runtime.GOOS == "windows"` and `t.Skip(...)` at the start
+of such tests. Do not skip platform-independent firewall logic, argument
+construction, or error-path tests.
 
 **Swift** — XCTest (`XCTestCase`); one test class per source file:
 ```swift
@@ -531,7 +541,7 @@ constants file, never inline in business logic:
 
 | File | Trigger | What it does |
 |------|---------|--------------|
-| `.github/workflows/dev-cli.yml` | push/PR to `cli/**` | Go vet, `go test -race` on Linux/macOS/Windows, cross-compile for 5 targets |
+| `.github/workflows/dev-cli.yml` | push/PR to `cli/**` | Go vet, `go test -race` on Linux/macOS/Windows with a >95% meaningful statement-coverage gate, POSIX-shell firewall tests skipped on Windows, cross-compile for 5 targets |
 | `.github/workflows/dev-docs.yml` | push/PR to `docs/**`, `apple/OpenMeKit/**` | `quarto render` + DocC reference, deploy to GitHub Pages |
 | `.github/workflows/dev-openmelib.yml` | push/PR to `c/openmelib/**` | CMake matrix (6 jobs), ARM cross-compile, bare-metal arm-none-eabi, Arduino CLI (5 boards), ESP-IDF (4 targets), cppcheck |
 | `.github/workflows/dev-apple-openmekit.yml` | push/PR to `apple/OpenMeKit/**` | `swift test` on macOS 14 + 15; SPM package cache |
