@@ -3,6 +3,8 @@ package crypto_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	cryptorand "crypto/rand"
+	"errors"
 	"testing"
 
 	"github.com/merlos/openme/cli/internal/crypto"
@@ -164,5 +166,37 @@ func TestInvalidKeyAndNonceInputs(t *testing.T) {
 	}
 	if _, err := crypto.ECDHSharedSecret([32]byte{}, [32]byte{}); err == nil {
 		t.Log("library accepted low-order ECDH input")
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("random source failure")
+}
+
+func TestRandomSourceFailures(t *testing.T) {
+	orig := cryptorand.Reader
+	t.Cleanup(func() { cryptorand.Reader = orig })
+	cryptorand.Reader = failingReader{}
+
+	if _, err := crypto.GenerateCurve25519KeyPair(); err == nil {
+		t.Fatal("curve25519 generation should fail")
+	}
+	if _, err := crypto.GenerateEd25519KeyPair(); err == nil {
+		t.Fatal("ed25519 generation should fail")
+	}
+	if _, err := crypto.RandomNonce(16); err == nil {
+		t.Fatal("random nonce should fail")
+	}
+}
+
+func TestAEADInvalidKeyLengths(t *testing.T) {
+	nonce := make([]byte, 12)
+	if _, err := crypto.Encrypt(make([]byte, 31), nonce, []byte("x")); err == nil {
+		t.Fatal("short encryption key should fail")
+	}
+	if _, err := crypto.Decrypt(make([]byte, 31), nonce, []byte("x")); err == nil {
+		t.Fatal("short decryption key should fail")
 	}
 }

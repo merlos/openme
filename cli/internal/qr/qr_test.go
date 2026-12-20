@@ -44,3 +44,10 @@ func TestGenerateErrorPaths(t *testing.T) {
 		t.Fatal("writing to missing directory should fail")
 	}
 }
+
+func TestGenerateInvalidRecoveryAndSize(t *testing.T) {
+	payload := &Payload{ProfileName: "default", ServerHost: "localhost", ServerUDPPort: 54154}
+	if err := Generate(payload, &GenerateOptions{Size: -1, RecoveryLevel: -1}); err == nil {
+		t.Fatal("invalid QR size/recovery should fail")
+	}
+}

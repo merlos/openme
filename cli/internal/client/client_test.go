@@ -1,6 +1,8 @@
 package client_test
 
 import (
+	cryptorand "crypto/rand"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -140,4 +142,77 @@ func TestBuildPacketInvalidServerKey(t *testing.T) {
 	}
 	opts.ClientEd25519PrivKey = nil
 	_, _ = client.BuildPacket(opts)
+}
+
+func TestKnockDialAndBuildErrors(t *testing.T) {
+	opts := &client.KnockOptions{
+		ServerHost:             "invalid host name",
+		ServerUDPPort:          54154,
+		ServerCurve25519PubKey: [32]byte{},
+		ClientEd25519PrivKey:   make([]byte, 64),
+	}
+	if err := client.Knock(opts); err == nil {
+		t.Fatal("invalid knock options should fail")
+	}
+
+	valid := buildTestOptions(t, nil)
+	valid.ServerUDPPort = 65535
+	_ = client.Knock(valid)
+	valid.ServerHost = "%"
+	_ = client.Knock(valid)
+}
+
+type failingRandomReader struct{}
+
+func (failingRandomReader) Read([]byte) (int, error) {
+	return 0, errors.New("random source failure")
+}
+
+func TestBuildPacketRandomSourceFailure(t *testing.T) {
+	opts := buildTestOptions(t, nil)
+	orig := cryptorand.Reader
+	t.Cleanup(func() { cryptorand.Reader = orig })
+	cryptorand.Reader = failingRandomReader{}
+
+	if _, err := client.BuildPacket(opts); err == nil {
+		t.Fatal("packet build should fail when random source fails")
+	}
+}
+
+type stagedRandomReader struct {
+	steps []int
+}
+
+func (r *stagedRandomReader) Read(p []byte) (int, error) {
+	if len(r.steps) == 0 {
+		return 0, errors.New("random source failure")
+	}
+	n := r.steps[0]
+	r.steps = r.steps[1:]
+	if n == -1 {
+		return 0, errors.New("random source failure")
+	}
+	if len(p) > n {
+		p = p[:n]
+	}
+	for i := range p {
+		p[i] = 0x5a
+	}
+	return len(p), nil
+}
+
+func TestBuildPacketRandomNonceFailureStages(t *testing.T) {
+	opts := buildTestOptions(t, nil)
+	orig := cryptorand.Reader
+	t.Cleanup(func() { cryptorand.Reader = orig })
+
+	cryptorand.Reader = &stagedRandomReader{steps: []int{32, -1}}
+	if _, err := client.BuildPacket(opts); err == nil {
+		t.Fatal("payload nonce failure should propagate")
+	}
+
+	cryptorand.Reader = &stagedRandomReader{steps: []int{32, 16, -1}}
+	if _, err := client.BuildPacket(opts); err == nil {
+		t.Fatal("AEAD nonce failure should propagate")
+	}
 }

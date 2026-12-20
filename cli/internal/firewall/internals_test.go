@@ -109,6 +109,22 @@ func TestStateReadWriteAndErrors(t *testing.T) {
 	if _, err := ReadState(invalid); err == nil {
 		t.Fatal("invalid JSON should return an error")
 	}
+
+	parentFile := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(parentFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(filepath.Join(parentFile, "state.json"), state); err == nil {
+		t.Fatal("writeState with file parent should fail")
+	}
+
+	dirTarget := filepath.Join(t.TempDir(), "target")
+	if err := os.Mkdir(dirTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(dirTarget, state); err == nil {
+		t.Fatal("writeState rename over directory should fail")
+	}
 }
 
 func TestFirewallHelpers(t *testing.T) {
@@ -238,5 +254,139 @@ func TestBackendMethodsWithFakeExecutables(t *testing.T) {
 	}
 	if err := nft.Teardown(54154); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBackendCommandFailures(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	ipt := &IPTablesBackend{Log: log}
+	if err := ipt.Setup(54154, true); err == nil {
+		t.Fatal("iptables setup should fail")
+	}
+	if err := ipt.SetupDropRules([]config.PortRule{{Port: 22, Proto: "tcp"}}); err == nil {
+		t.Fatal("iptables drop setup should fail")
+	}
+	if err := ipt.Open(net.ParseIP("192.0.2.1"), []config.PortRule{{Port: 22, Proto: "tcp"}}); err == nil {
+		t.Fatal("iptables open should fail")
+	}
+
+	nft := &NFTablesBackend{Log: log}
+	if err := nft.Setup(54154, true); err == nil {
+		t.Fatal("nft setup should fail")
+	}
+	if err := nft.SetupDropRules([]config.PortRule{{Port: 22, Proto: "tcp"}}); err == nil {
+		t.Fatal("nft drop setup should fail")
+	}
+	if err := nft.Open(net.ParseIP("192.0.2.1"), []config.PortRule{{Port: 22, Proto: "tcp"}}); err == nil {
+		t.Fatal("nft open should fail")
+	}
+}
+
+func TestBackendEmptyInterfaceFakeExecutables(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ports := []config.PortRule{{Port: 22, Proto: "tcp"}}
+
+	ipt := &IPTablesBackend{Log: log}
+	if err := ipt.Setup(54154, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipt.Open(net.ParseIP("192.0.2.1"), ports); err != nil {
+		t.Fatal(err)
+	}
+	nft := &NFTablesBackend{Log: log}
+	if err := nft.Setup(54154, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := nft.Open(net.ParseIP("192.0.2.1"), ports); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFirewallSuccessfulAndAlternateBranches(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ports := []config.PortRule{{Port: 22, Proto: "tcp"}}
+
+	if err := runNftScript(log, "add table inet test\n"); err != nil {
+		t.Fatal(err)
+	}
+	ipt := &IPTablesBackend{Log: log}
+	if err := ipt.Setup(54154, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipt.SetupDropRules(ports); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipt.Close(net.ParseIP("192.0.2.1"), ports); err != nil {
+		t.Fatal(err)
+	}
+
+	nft := &NFTablesBackend{Log: log}
+	if err := nft.Setup(54154, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := nft.SetupDropRules(ports); err != nil {
+		t.Fatal(err)
+	}
+	if err := nft.Open(net.ParseIP("2001:db8::1"), ports); err != nil {
+		t.Fatal(err)
+	}
+	if err := nft.Close(net.ParseIP("2001:db8::1"), ports); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManagerPersistenceWriteFailure(t *testing.T) {
+	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(parentFile, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(&recordingBackend{}, time.Minute,
+		filepath.Join(parentFile, "sessions.json"), slog.Default())
+	if err := mgr.Open("alice", net.ParseIP("192.0.2.1"),
+		[]config.PortRule{{Port: 22, Proto: "tcp"}}); err != nil {
+		t.Fatal(err)
+	}
+	mgr.CloseAll(context.Background())
+}
+
+type closeErrorBackend struct {
+	recordingBackend
+}
+
+func (b *closeErrorBackend) Close(net.IP, []config.PortRule) error {
+	return context.Canceled
+}
+
+func TestManagerAutoCloseError(t *testing.T) {
+	mgr := NewManager(&closeErrorBackend{}, 5*time.Millisecond, "", slog.Default())
+	if err := mgr.Open("alice", net.ParseIP("192.0.2.1"),
+		[]config.PortRule{{Port: 22, Proto: "tcp"}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if len(mgr.Sessions().ActiveSessions) != 0 {
+		t.Fatal("close-error session should still be removed")
 	}
 }

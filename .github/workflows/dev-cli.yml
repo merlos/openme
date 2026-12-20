@@ -39,6 +39,18 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
         shell: bash
 
+      - name: Enforce 95% statement coverage
+        run: |
+          COVERAGE=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
+          echo "Statement coverage: ${COVERAGE}%"
+          awk -v coverage="$COVERAGE" 'BEGIN {
+            if (coverage + 0 < 95) {
+              print "Coverage gate failed: coverage must be at least 95%, got " coverage "%"
+              exit 1
+            }
+          }'
+        shell: bash
+
       - name: Upload coverage
         uses: actions/upload-artifact@v7
         with:

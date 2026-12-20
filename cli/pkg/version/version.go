@@ -17,6 +17,10 @@ var Version = "0.0.0-dev"
 var BuildDate = ""
 
 func init() {
+	initVersion()
+}
+
+func initVersion() {
 	if BuildDate == "" {
 		BuildDate = buildTimestamp() // resolved at compile time via go:generate / debug.ReadBuildInfo
 	}

@@ -93,6 +93,8 @@ type Server struct {
 	replayCache *replayCache
 }
 
+var listenPacket = net.ListenPacket
+
 // New creates a new Server with the given options.
 func New(opts *Options) *Server {
 	return &Server{
@@ -106,7 +108,7 @@ func New(opts *Options) *Server {
 // opens any TCP listener of its own.
 func (s *Server) Run(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.opts.UDPPort)
-	conn, err := net.ListenPacket("udp", addr)
+	conn, err := listenPacket("udp", addr)
 	if err != nil {
 		return fmt.Errorf("listening UDP %s: %w", addr, err)
 	}

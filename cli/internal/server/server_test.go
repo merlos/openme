@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -271,4 +272,193 @@ func TestReplayPrunerRemovesStaleEntries(t *testing.T) {
 	if _, exists := rc.seen["stale"]; exists {
 		t.Fatal("pruner did not remove stale replay entry")
 	}
+}
+
+type failingPacketConn struct{}
+
+func (*failingPacketConn) ReadFrom([]byte) (int, net.Addr, error) {
+	return 0, nil, os.ErrClosed
+}
+func (*failingPacketConn) WriteTo([]byte, net.Addr) (int, error) { return 0, os.ErrClosed }
+func (*failingPacketConn) Close() error                          { return nil }
+func (*failingPacketConn) LocalAddr() net.Addr                   { return &net.UDPAddr{} }
+func (*failingPacketConn) SetDeadline(time.Time) error           { return nil }
+func (*failingPacketConn) SetReadDeadline(time.Time) error       { return nil }
+func (*failingPacketConn) SetWriteDeadline(time.Time) error      { return nil }
+
+func TestRunListenerSeams(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	orig := listenPacket
+	t.Cleanup(func() { listenPacket = orig })
+
+	listenPacket = func(string, string) (net.PacketConn, error) {
+		return nil, os.ErrPermission
+	}
+	srv := New(&Options{UDPPort: 54154, ReplayWindow: time.Minute, Log: log})
+	if err := srv.Run(context.Background()); err == nil {
+		t.Fatal("listen error should propagate")
+	}
+
+	listenPacket = func(string, string) (net.PacketConn, error) {
+		return &failingPacketConn{}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	srv = New(&Options{UDPPort: 54154, ReplayWindow: time.Minute, Log: log})
+	if err := srv.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	listenPacket = func(string, string) (net.PacketConn, error) {
+		return &failingPacketConn{}, nil
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+	}()
+	srv = New(&Options{UDPPort: 54154, ReplayWindow: time.Minute, Log: log})
+	if err := srv.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHandlePacketLowOrderAndUnknownClient(t *testing.T) {
+	serverKP, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientKP, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{
+		ServerPrivKey: serverKP.PrivateKey,
+		ReplayWindow:  time.Minute,
+		Clients:       []*ClientRecord{{Name: "alice", Ed25519PubKey: clientKP.PublicKey}},
+		Log:           log,
+	})
+	src := &net.UDPAddr{IP: net.ParseIP("192.0.2.50"), Port: 1234}
+
+	low := make([]byte, protocol.PacketSize)
+	low[protocol.OffVersion] = protocol.Version
+	srv.handlePacket(low, src)
+
+	packet, err := client.BuildPacket(&client.KnockOptions{
+		ServerHost: "127.0.0.1", ServerUDPPort: 54154,
+		ServerCurve25519PubKey: serverKP.PublicKey,
+		ClientEd25519PrivKey:   clientKP.PrivateKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv.opts.Clients = nil
+	srv.handlePacket(packet, src)
+
+	oldReplay := time.Now().Add(-2 * time.Minute)
+	expiredSrv := New(&Options{
+		ServerPrivKey: serverKP.PrivateKey,
+		ReplayWindow:  time.Minute,
+		Clients: []*ClientRecord{{Name: "expired", Ed25519PubKey: clientKP.PublicKey,
+			Expires: &oldReplay}},
+		Log: log,
+	})
+	expiredSrv.handlePacket(packet, src)
+}
+
+func TestHandlePacketMalformedPlaintextAndReplay(t *testing.T) {
+	serverKP, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientKP, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{
+		ServerPrivKey: serverKP.PrivateKey,
+		ReplayWindow:  time.Minute,
+		Clients:       []*ClientRecord{{Name: "alice", Ed25519PubKey: clientKP.PublicKey}},
+		Log:           log,
+	})
+	src := &net.UDPAddr{IP: net.ParseIP("192.0.2.60"), Port: 1234}
+
+	ephemeral, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aeadNonce, err := crypto.RandomNonce(protocol.NonceSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := crypto.ECDHSharedSecret(ephemeral.PrivateKey, serverKP.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, err := crypto.Encrypt(shared, aeadNonce, make([]byte, 39))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := make([]byte, protocol.PacketSize)
+	packet[protocol.OffVersion] = protocol.Version
+	copy(packet[protocol.OffEphemeralPubKey:], ephemeral.PublicKey[:])
+	copy(packet[protocol.OffNonce:], aeadNonce)
+	copy(packet[protocol.OffCiphertext:], ciphertext)
+	srv.handlePacket(packet, src)
+
+	replayPlain := &protocol.Plaintext{
+		Timestamp: time.Now().Add(-2 * time.Minute),
+		TargetIP:  net.IPv6zero,
+	}
+	plain := protocol.MarshalPlaintext(replayPlain)
+	ciphertext, err = crypto.Encrypt(shared, aeadNonce, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(packet[protocol.OffCiphertext:], ciphertext)
+	srv.handlePacket(packet, src)
+
+	sigMsg := packet[:protocol.SignedPortionSize]
+	sig := crypto.Sign(clientKP.PrivateKey, sigMsg)
+	copy(packet[protocol.OffSignature:], sig)
+	srv.handlePacket(packet, src)
+}
+
+func TestFindClientAndNoCallback(t *testing.T) {
+	kp, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverKP, err := crypto.GenerateCurve25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := New(&Options{
+		ServerPrivKey: serverKP.PrivateKey,
+		ReplayWindow:  time.Minute,
+		Clients:       []*ClientRecord{{Name: "alice", Ed25519PubKey: kp.PublicKey}},
+		Log:           log,
+	})
+	if found := srv.findClient([]byte("message"), make([]byte, 64)); found != nil {
+		t.Fatal("invalid signature should not find client")
+	}
+	validSig := crypto.Sign(kp.PrivateKey, []byte("message"))
+	if found := srv.findClient([]byte("message"), validSig); found == nil || found.Name != "alice" {
+		t.Fatal("valid signature should find alice")
+	}
+
+	packet, err := client.BuildPacket(&client.KnockOptions{
+		ServerHost: "127.0.0.1", ServerUDPPort: 54154,
+		ServerCurve25519PubKey: serverKP.PublicKey,
+		ClientEd25519PrivKey:   kp.PrivateKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &net.UDPAddr{IP: net.ParseIP("192.0.2.70"), Port: 1234}
+	srv.handlePacket(packet, src)
 }
