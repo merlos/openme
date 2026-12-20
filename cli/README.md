@@ -182,6 +182,14 @@ go tool cover -html=coverage.out
 go vet ./...
 ```
 
+Firewall command tests run on Linux, macOS, and Windows without changing the
+host firewall. The shared `testdata/commandstub` helper copies the test
+executable to a temporary directory as fake `iptables`, `ip6tables`, `nft`, and
+`sh` commands. It records their arguments and can simulate command failures;
+it does not execute firewall commands or shell scripts. Tests using the helper
+must call its dispatcher from `TestMain` and must not run in parallel because
+the helper temporarily changes `PATH` and other environment variables.
+
 ---
 
 ## License

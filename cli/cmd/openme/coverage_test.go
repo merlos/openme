@@ -6,7 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,15 +15,14 @@ import (
 	"github.com/merlos/openme/cli/internal/crypto"
 	"github.com/merlos/openme/cli/internal/firewall"
 	"github.com/merlos/openme/cli/internal/server"
+	"github.com/merlos/openme/cli/testdata/commandstub"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
 
-func skipPOSIXCommandStubTest(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX command stubs are not executable on Windows")
-	}
+func TestMain(m *testing.M) {
+	commandstub.Run()
+	os.Exit(m.Run())
 }
 
 func TestLoggerAndHelpHint(t *testing.T) {
@@ -311,20 +310,8 @@ func TestKnockWorkflowSeams(t *testing.T) {
 }
 
 func TestRunServeSuccessAndErrorBranches(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, name := range []string{"nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
+	commandstub.Setup(t)
 
 	serverConfigPath = filepath.Join(dir, "server.yaml")
 	if err := runInit(false, "127.0.0.1", 0, "nft", ""); err != nil {
@@ -531,8 +518,6 @@ func TestCobraClientArgumentBranches(t *testing.T) {
 }
 
 func TestRunServeErrorBranches(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
 	serverConfigPath = filepath.Join(dir, "server.yaml")
 
@@ -568,18 +553,7 @@ func TestRunServeErrorBranches(t *testing.T) {
 	}
 	cfg.Server.Interface = ""
 
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\ncase \"$*\" in\n  *\"drop\") exit 1;;\n  *) exit 0;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "nft"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
+	commandstub.Setup(t, "drop")
 	drop := true
 	cfg.Server.DropPorts = &drop
 	cfg.Ports["bad"] = []config.PortSpec{"bad/spec"}
@@ -591,8 +565,8 @@ func TestRunServeErrorBranches(t *testing.T) {
 	delete(cfg.Ports, "bad")
 	cfg.Ports["default"] = []config.PortSpec{"22/tcp"}
 	saveFullServerConfig(t, serverConfigPath, cfg)
-	if err := runServe("", ""); err == nil {
-		t.Log("DROP setup failure is exercised by the fake nft script")
+	if err := runServe("", ""); err == nil || !strings.Contains(err.Error(), "firewall drop rules setup") {
+		t.Fatalf("expected DROP setup error, got %v", err)
 	}
 }
 
@@ -838,19 +812,8 @@ func TestMainRootAndClientSuccessBranches(t *testing.T) {
 }
 
 func TestRunServeServerCallbackAndTeardown(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
+	commandstub.Setup(t)
 
 	serverKP, err := crypto.GenerateCurve25519KeyPair()
 	if err != nil {
@@ -986,19 +949,8 @@ func TestRemainingCLIBehaviorBranches(t *testing.T) {
 }
 
 func TestRunServeServerRunnerError(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
+	commandstub.Setup(t)
 
 	serverKP, err := crypto.GenerateCurve25519KeyPair()
 	if err != nil {
@@ -1022,21 +974,8 @@ func TestRunServeServerRunnerError(t *testing.T) {
 }
 
 func TestRunServeTeardownErrorBranches(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	nftScript := "#!/bin/sh\ncase \"$*\" in\n  *\"flush\"*|*\"delete chain\"*) exit 1;;\n  *) exit 0;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "nft"), []byte(nftScript), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
+	commandstub.Setup(t, "flush", "delete chain")
 
 	serverKP, err := crypto.GenerateCurve25519KeyPair()
 	if err != nil {
@@ -1070,21 +1009,8 @@ func TestRunServeTeardownErrorBranches(t *testing.T) {
 }
 
 func TestRunServeKnockOpenError(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	nftScript := "#!/bin/sh\ncase \"$*\" in\n  *\"insert rule\"*) exit 1;;\n  *) exit 0;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "nft"), []byte(nftScript), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
+	commandLog := commandstub.Setup(t, "insert rule")
 
 	serverKP, err := crypto.GenerateCurve25519KeyPair()
 	if err != nil {
@@ -1125,5 +1051,12 @@ func TestRunServeKnockOpenError(t *testing.T) {
 	}
 	if err := runServe("", ""); err != nil {
 		t.Fatal(err)
+	}
+	commands, err := os.ReadFile(commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(commands), "nft insert rule inet filter openme") {
+		t.Fatalf("missing client firewall rule attempt:\n%s", commands)
 	}
 }

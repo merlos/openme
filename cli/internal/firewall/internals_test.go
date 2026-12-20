@@ -5,19 +5,19 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/merlos/openme/cli/internal/config"
+	"github.com/merlos/openme/cli/testdata/commandstub"
 )
 
-func skipPOSIXCommandStubTest(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX command stubs are not executable on Windows")
-	}
+func TestMain(m *testing.M) {
+	commandstub.Run()
+	os.Exit(m.Run())
 }
 
 type recordingBackend struct {
@@ -181,6 +181,10 @@ func TestFirewallHelpers(t *testing.T) {
 }
 
 func TestCommandHelpersWithMissingCommands(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if path, err := exec.LookPath("nft"); err == nil {
+		t.Fatalf("nft unexpectedly available at %s", path)
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := runCmd(log, "definitely-not-a-real-command", "arg"); err == nil {
 		t.Fatal("missing command should fail")
@@ -191,6 +195,7 @@ func TestCommandHelpersWithMissingCommands(t *testing.T) {
 }
 
 func TestBackendMethodsBestEffortAndFailures(t *testing.T) {
+	commandstub.Setup(t, "*")
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ports := []config.PortRule{{Port: 22, Proto: "tcp"}, {Port: 80, Proto: "tcp", EndPort: 82}}
 
@@ -218,17 +223,7 @@ func TestBackendMethodsBestEffortAndFailures(t *testing.T) {
 }
 
 func TestBackendMethodsWithFakeExecutables(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
-	dir := t.TempDir()
-	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
-		path := filepath.Join(dir, name)
-		content := "#!/bin/sh\nexit 0\n"
-		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
+	commandLog := commandstub.Setup(t)
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ports := []config.PortRule{{Port: 22, Proto: "tcp"}, {Port: 80, Proto: "tcp", EndPort: 82}}
 
@@ -277,18 +272,25 @@ func TestBackendMethodsWithFakeExecutables(t *testing.T) {
 	if err := nft.Teardown(54154); err != nil {
 		t.Fatal(err)
 	}
+
+	got, err := os.ReadFile(commandLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"iptables -I openme 1 -i eth0 -s 192.0.2.1 -p tcp --dport 22 -j ACCEPT",
+		"ip6tables -I openme 1 -i eth0 -s 2001:db8::1 -p tcp --dport 22 -j ACCEPT",
+		"nft insert rule inet filter openme iifname eth0 ip saddr 192.0.2.1 tcp dport 22 accept",
+		"nft add rule inet filter openme iifname eth0 tcp dport 80-82 drop",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("missing firewall command %q in:\n%s", want, got)
+		}
+	}
 }
 
 func TestBackendCommandFailures(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
-	dir := t.TempDir()
-	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
+	commandstub.Setup(t, "*")
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	ipt := &IPTablesBackend{Log: log}
@@ -315,15 +317,7 @@ func TestBackendCommandFailures(t *testing.T) {
 }
 
 func TestBackendEmptyInterfaceFakeExecutables(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
-	dir := t.TempDir()
-	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
+	commandstub.Setup(t)
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ports := []config.PortRule{{Port: 22, Proto: "tcp"}}
 
@@ -344,15 +338,7 @@ func TestBackendEmptyInterfaceFakeExecutables(t *testing.T) {
 }
 
 func TestFirewallSuccessfulAndAlternateBranches(t *testing.T) {
-	skipPOSIXCommandStubTest(t)
-
-	dir := t.TempDir()
-	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir)
+	commandstub.Setup(t)
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ports := []config.PortRule{{Port: 22, Proto: "tcp"}}
 

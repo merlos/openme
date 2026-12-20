@@ -443,11 +443,14 @@ func TestBuildPacket_KnownAnswer(t *testing.T) {
 }
 ```
 
-On Windows, skip firewall tests that require POSIX shells or shell executables
-(for example, tests that create `sh`, `iptables`, `ip6tables`, or `nft`
-command stubs). Use `runtime.GOOS == "windows"` and `t.Skip(...)` at the start
-of such tests. Do not skip platform-independent firewall logic, argument
-construction, or error-path tests.
+Firewall command tests run on Windows as well as Unix using
+`cli/testdata/commandstub`: it installs copies of the test executable as fake
+`sh`, `iptables`, `ip6tables`, and `nft` commands in a temporary directory
+prepended to `PATH`. The helper verifies that each fake command is selected.
+`TestMain` dispatches those copies to the stub; tests can inspect its command
+log and configure failures. These stubs do not execute shell scripts or change
+firewall rules. Do not run real firewall commands in unit tests or skip
+platform-independent firewall logic, argument construction, or error paths.
 
 **Swift** — XCTest (`XCTestCase`); one test class per source file:
 ```swift
@@ -541,7 +544,7 @@ constants file, never inline in business logic:
 
 | File | Trigger | What it does |
 |------|---------|--------------|
-| `.github/workflows/dev-cli.yml` | push/PR to `cli/**` | Go vet, `go test -race` on Linux/macOS/Windows with a >95% meaningful statement-coverage gate, POSIX-shell firewall tests skipped on Windows, cross-compile for 5 targets |
+| `.github/workflows/dev-cli.yml` | push/PR to `cli/**` | Go vet, `go test -race` and a ≥95% statement-coverage gate on Linux/macOS/Windows, cross-compile for 5 targets |
 | `.github/workflows/dev-docs.yml` | push/PR to `docs/**`, `apple/OpenMeKit/**` | `quarto render` + DocC reference, deploy to GitHub Pages |
 | `.github/workflows/dev-openmelib.yml` | push/PR to `c/openmelib/**` | CMake matrix (6 jobs), ARM cross-compile, bare-metal arm-none-eabi, Arduino CLI (5 boards), ESP-IDF (4 targets), cppcheck |
 | `.github/workflows/dev-apple-openmekit.yml` | push/PR to `apple/OpenMeKit/**` | `swift test` on macOS 14 + 15; SPM package cache |
