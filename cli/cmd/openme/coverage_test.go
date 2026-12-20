@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -17,6 +18,13 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
+
+func skipPOSIXCommandStubTest(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX command stubs are not executable on Windows")
+	}
+}
 
 func TestLoggerAndHelpHint(t *testing.T) {
 	for _, level := range []string{"debug", "warn", "error", "info", "unexpected"} {
@@ -303,6 +311,8 @@ func TestKnockWorkflowSeams(t *testing.T) {
 }
 
 func TestRunServeSuccessAndErrorBranches(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -521,6 +531,8 @@ func TestCobraClientArgumentBranches(t *testing.T) {
 }
 
 func TestRunServeErrorBranches(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	serverConfigPath = filepath.Join(dir, "server.yaml")
 
@@ -826,6 +838,8 @@ func TestMainRootAndClientSuccessBranches(t *testing.T) {
 }
 
 func TestRunServeServerCallbackAndTeardown(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -972,6 +986,8 @@ func TestRemainingCLIBehaviorBranches(t *testing.T) {
 }
 
 func TestRunServeServerRunnerError(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -1006,6 +1022,8 @@ func TestRunServeServerRunnerError(t *testing.T) {
 }
 
 func TestRunServeTeardownErrorBranches(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -1052,6 +1070,8 @@ func TestRunServeTeardownErrorBranches(t *testing.T) {
 }
 
 func TestRunServeKnockOpenError(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

@@ -6,11 +6,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/merlos/openme/cli/internal/config"
 )
+
+func skipPOSIXCommandStubTest(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX command stubs are not executable on Windows")
+	}
+}
 
 type recordingBackend struct {
 	openErr  error
@@ -198,6 +206,8 @@ func TestBackendMethodsBestEffortAndFailures(t *testing.T) {
 }
 
 func TestBackendMethodsWithFakeExecutables(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
 		path := filepath.Join(dir, name)
@@ -258,6 +268,8 @@ func TestBackendMethodsWithFakeExecutables(t *testing.T) {
 }
 
 func TestBackendCommandFailures(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
@@ -291,6 +303,8 @@ func TestBackendCommandFailures(t *testing.T) {
 }
 
 func TestBackendEmptyInterfaceFakeExecutables(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -318,6 +332,8 @@ func TestBackendEmptyInterfaceFakeExecutables(t *testing.T) {
 }
 
 func TestFirewallSuccessfulAndAlternateBranches(t *testing.T) {
+	skipPOSIXCommandStubTest(t)
+
 	dir := t.TempDir()
 	for _, name := range []string{"iptables", "ip6tables", "nft", "sh"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
