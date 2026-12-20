@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+var readBuildInfo = debug.ReadBuildInfo
+
 // buildTimestamp returns a compact timestamp string derived from the
 // vcs.time build-info setting embedded by `go build` when the source
 // tree is inside a Git (or other VCS) repository.
@@ -13,7 +15,7 @@ import (
 // Returns an empty string when build info is unavailable (e.g. in tests
 // built with `go test` without a VCS-tracked source tree).
 func buildTimestamp() string {
-	info, ok := debug.ReadBuildInfo()
+	info, ok := readBuildInfo()
 	if !ok {
 		return ""
 	}

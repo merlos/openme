@@ -698,12 +698,46 @@ func TestSaveLoadServerConfig_InterfaceOmittedWhenEmpty(t *testing.T) {
 	if err := config.SaveServerConfig(path, cfg); err != nil {
 		t.Fatalf("SaveServerConfig error = %v", err)
 	}
-
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "interface:") {
 		t.Error("interface key should be omitted from YAML when empty")
+	}
+}
+
+func TestConfigLoadSaveErrorPaths(t *testing.T) {
+	if _, err := config.LoadServerConfig(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Fatal("missing server config should fail")
+	}
+	if _, err := config.LoadClientConfig(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Fatal("missing client config should fail")
+	}
+	dir := t.TempDir()
+	badServer := filepath.Join(dir, "bad-server.yaml")
+	if err := os.WriteFile(badServer, []byte("server: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.LoadServerConfig(badServer); err == nil {
+		t.Fatal("invalid server YAML should fail")
+	}
+	badClient := filepath.Join(dir, "bad-client.yaml")
+	if err := os.WriteFile(badClient, []byte("profiles: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.LoadClientConfig(badClient); err == nil {
+		t.Fatal("invalid client YAML should fail")
+	}
+	cfg := config.DefaultServerConfig()
+	if err := config.SaveServerConfig(filepath.Join(dir, "missing", "server.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	clientCfg := &config.ClientConfig{Profiles: map[string]*config.Profile{}}
+	if err := config.SaveClientConfig(filepath.Join(dir, "missing", "client.yaml"), clientCfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.DefaultClientConfigPath(); got == "" {
+		t.Fatal("default client config path should not be empty")
 	}
 }

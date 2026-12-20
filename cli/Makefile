@@ -45,6 +45,9 @@ test:
 	go test -race -coverprofile=coverage.out ./...
 	@echo ""
 	@go tool cover -func=coverage.out | tail -1
+	@coverage=$$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $$3); print $$3}'); \
+		echo "Statement coverage: $$coverage%"; \
+		awk -v coverage="$$coverage" 'BEGIN { if (coverage + 0 < 95) { print "Coverage gate failed: coverage must be at least 95%, got " coverage "%"; exit 1 } }'
 
 ## Run go vet and staticcheck
 lint:

@@ -55,6 +55,17 @@ var (
 	showVersion      bool
 )
 
+var (
+	notifyContext = signal.NotifyContext
+	sleep         = time.Sleep
+	knock         = client.Knock
+	healthCheck   = client.HealthCheck
+)
+
+var runServer = func(ctx context.Context, opts *server.Options) error {
+	return server.New(opts).Run(ctx)
+}
+
 func main() {
 	root := &cobra.Command{
 		Use:   "openme",
@@ -172,8 +183,8 @@ Examples:
 // runSessions reads the server state file and prints a formatted session table.
 func runSessions(stateFile string, watch bool) error {
 	if watch {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -183,7 +194,7 @@ func runSessions(stateFile string, watch bool) error {
 				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 			}
 			select {
-			case <-sig:
+			case <-ctx.Done():
 				return nil
 			case <-ticker.C:
 			}
@@ -651,7 +662,7 @@ func runServe(stateFile, ifaceOverride string) error {
 
 	fwMgr := firewall.NewManager(fw, cfg.Server.KnockTimeout.Duration, stateFile, log)
 
-	srv := server.New(&server.Options{
+	serverOptions := &server.Options{
 		UDPPort:       cfg.Server.UDPPort,
 		HealthPort:    cfg.Server.HealthPort,
 		ServerPrivKey: privKey,
@@ -669,12 +680,12 @@ func runServe(stateFile, ifaceOverride string) error {
 				log.Error("opening firewall", "err", err)
 			}
 		},
-	})
+	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := srv.Run(ctx); err != nil {
+	if err := runServer(ctx, serverOptions); err != nil {
 		return fmt.Errorf("server error: %w", err)
 	}
 	fwMgr.CloseAll(context.Background())
@@ -876,7 +887,7 @@ func runKnock(profileName, targetIPStr string) error {
 	}
 
 	fmt.Printf("Knocking %s:%d ...\n", profile.ServerHost, profile.ServerUDPPort)
-	if err := client.Knock(opts); err != nil {
+	if err := knock(opts); err != nil {
 		return fmt.Errorf("knock failed: %w", err)
 	}
 	fmt.Println("Knock sent.")
@@ -904,9 +915,9 @@ func runPostKnockCheck(profileName string) error {
 		return err
 	}
 	fmt.Println("Waiting for firewall rule to propagate...")
-	time.Sleep(500 * time.Millisecond)
+	sleep(500 * time.Millisecond)
 	fmt.Printf("Checking health port %s:%d (TCP)...\n", profile.ServerHost, profile.ServerUDPPort)
-	if client.HealthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
+	if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
 		fmt.Println("✓ Health port is open — authentication succeeded.")
 		return nil
 	}
@@ -918,7 +929,7 @@ func runPostKnockCheck(profileName string) error {
 // runKnockContinuous sends a knock every interval until SIGINT/SIGTERM.
 // If check is true a TCP health check is performed after each knock.
 func runKnockContinuous(profileName, targetIPStr string, interval time.Duration, check bool) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	fmt.Printf("Continuous knock mode — interval %s.  Press Ctrl-C to stop.\n", interval)
@@ -939,8 +950,8 @@ func runKnockContinuous(profileName, targetIPStr string, interval time.Duration,
 				fmt.Fprintf(os.Stderr, "Getting profile: %v\n", err)
 				return
 			}
-			time.Sleep(500 * time.Millisecond)
-			if client.HealthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
+			sleep(500 * time.Millisecond)
+			if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
 				fmt.Println("✓ Health port is open.")
 			} else {
 				fmt.Println("✗ Health port is closed.")
@@ -1018,11 +1029,11 @@ func runStatus(profileName string, knockFirst bool) error {
 		}
 		// Give the firewall manager time to apply the rule before checking.
 		fmt.Println("Waiting for firewall rule to propagate...")
-		time.Sleep(500 * time.Millisecond)
+		sleep(500 * time.Millisecond)
 	}
 
 	fmt.Printf("Checking health port %s:%d (TCP)...\n", profile.ServerHost, profile.ServerUDPPort)
-	if client.HealthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
+	if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
 		fmt.Println("✓ Health port is open — authentication succeeded.")
 		return nil
 	}

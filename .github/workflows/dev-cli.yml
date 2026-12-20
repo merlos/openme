@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version: '1.26'
           cache-dependency-path: cli/go.sum
 
       - name: Download dependencies
@@ -37,6 +37,18 @@ jobs:
 
       - name: Test (with race detector)
         run: go test -race -coverprofile=coverage.out ./...
+        shell: bash
+
+      - name: Enforce 95% statement coverage
+        run: |
+          COVERAGE=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
+          echo "Statement coverage: ${COVERAGE}%"
+          awk -v coverage="$COVERAGE" 'BEGIN {
+            if (coverage + 0 < 95) {
+              print "Coverage gate failed: coverage must be at least 95%, got " coverage "%"
+              exit 1
+            }
+          }'
         shell: bash
 
       - name: Upload coverage
@@ -68,7 +80,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version: '1.26'
           cache-dependency-path: cli/go.sum
 
       - name: Build
