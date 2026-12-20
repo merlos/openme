@@ -44,7 +44,8 @@ func (b *recordingBackend) Close(net.IP, []config.PortRule) error {
 func TestManagerPersistenceRefreshAndSessions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "sessions.json")
 	backend := &recordingBackend{}
-	mgr := NewManager(backend, 40*time.Millisecond, path, slog.Default())
+	mgr := NewManager(backend, time.Hour, path, slog.Default())
+	t.Cleanup(func() { mgr.CloseAll(context.Background()) })
 	ports := []config.PortRule{{Port: 22, Proto: "tcp"}}
 
 	if err := mgr.Open("alice", net.ParseIP("192.0.2.1"), ports); err != nil {
@@ -68,12 +69,23 @@ func TestManagerPersistenceRefreshAndSessions(t *testing.T) {
 	if backend.opens != 1 {
 		t.Fatalf("backend.Open called %d times, want 1", backend.opens)
 	}
-	time.Sleep(60 * time.Millisecond)
-	if len(mgr.Sessions().ActiveSessions) != 0 {
-		t.Fatal("expired session remains active")
-	}
 
-	mgr.CloseAll(context.Background())
+	// Trigger expiry after the persistence and refresh checks, without a short setup deadline.
+	mgr.mu.Lock()
+	mgr.sessions[ruleKey(net.ParseIP("192.0.2.1"), ports)].timer.Reset(0)
+	mgr.mu.Unlock()
+
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for len(mgr.Sessions().ActiveSessions) != 0 {
+		select {
+		case <-deadline.C:
+			t.Fatal("expired session remains active")
+		case <-ticker.C:
+		}
+	}
 }
 
 func TestManagerBackendOpenError(t *testing.T) {
