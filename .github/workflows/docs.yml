@@ -148,16 +148,23 @@ jobs:
       - name: Verify published API references
         run: |
           set -euo pipefail
-          test -s _site/docs/developer/api/swift/documentation/openmekit/index.html
-          test -s _site/docs/developer/api/swift/data/documentation/openmekit.json
-          test -s _site/docs/developer/api/swift/data/documentation/openmekit/knockservice.json
-          test -s _site/docs/developer/android-sdk/openmekit/index.html
-          test -s '_site/docs/developer/android-sdk/openmekit/-open-me-kit -android/org.merlos.openmekit/-knock-service/index.html'
-          test -s _site/docs/developer/api/csharp/index.html
-          test -s _site/docs/developer/api/csharp/api/OpenMeKit.html
-          test -s _site/docs/developer/api/csharp/api/OpenMeKit.KnockService.html
-          test -s _site/docs/developer/api/c/index.html
-          test -s _site/docs/developer/api/c/openmelib_8h.html
+          for file in \
+            _site/docs/developer/api/swift/documentation/openmekit/index.html \
+            _site/docs/developer/api/swift/data/documentation/openmekit.json \
+            _site/docs/developer/api/swift/data/documentation/openmekit/knockservice.json \
+            _site/docs/developer/android-sdk/openmekit/index.html \
+            '_site/docs/developer/android-sdk/openmekit/-open-me-kit -android/org.merlos.openmekit/-knock-service/index.html' \
+            _site/docs/developer/api/csharp/index.html \
+            _site/docs/developer/api/csharp/api/OpenMeKit.html \
+            _site/docs/developer/api/csharp/api/OpenMeKit.KnockService.html \
+            _site/docs/developer/api/c/index.html \
+            _site/docs/developer/api/c/openmelib_8h.html
+          do
+            if [[ ! -s "$file" ]]; then
+              echo "::error::Missing or empty API reference: $file"
+              exit 1
+            fi
+          done
           node <<'NODE'
           const fs = require('node:fs');
           const html = fs.readFileSync('_site/docs/developer/api/index.html', 'utf8');
