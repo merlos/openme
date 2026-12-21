@@ -130,5 +130,5 @@ manager's secure note feature) before storing it in cloud backup.
 
 ### Where is the auto-generated API documentation?
 
-See [API Reference](../api/index.qmd). It is generated from Go source comments
+See [API Reference](../developer/api/index.qmd). It is generated from Go source comments
 using `pkgsite`. Run `make docs` in the `cli/` directory to regenerate it.

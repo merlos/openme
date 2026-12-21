@@ -107,10 +107,10 @@ The library uses [Dokka](https://kotlinlang.org/docs/dokka-introduction.html) to
 
 ```bash
 ./gradlew openmekit:dokkaHtml
-# Output: ../docs/android-sdk/openmekit/
+# Output: ../docs/developer/android-sdk/openmekit/
 ```
 
-The generated docs are consumed by the Quarto documentation site at `docs/android-sdk/index.qmd`.
+The generated docs are consumed by the Quarto documentation site at `docs/developer/android-sdk/index.qmd`.
 
 ## Minimum SDK
 
@@ -120,7 +120,7 @@ available from API 29.
 
 ## See also
 
-- [Android SDK documentation](../docs/android-sdk/index.qmd)
+- [Android SDK documentation](../docs/developer/android-sdk/index.qmd)
 - [Protocol specification](../docs/protocol/index.qmd)
 
 ## CI — GitHub Actions setup

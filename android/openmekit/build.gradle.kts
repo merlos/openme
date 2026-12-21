@@ -59,9 +59,9 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
 }
 
-// Dokka HTML output → docs/android-sdk/openmekit/
+// Dokka HTML output → docs/developer/android-sdk/openmekit/
 tasks.dokkaHtml {
-    outputDirectory.set(rootProject.file("../docs/android-sdk/openmekit"))
+    outputDirectory.set(rootProject.file("../docs/developer/android-sdk/openmekit"))
     moduleName.set("OpenMeKit Android")
     moduleVersion.set("1.0.0")
     dokkaSourceSets {

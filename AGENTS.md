@@ -63,7 +63,8 @@ openme/
 │   ├── copilot-instructions.md   ← this file
 │   └── workflows/
 │       ├── dev-cli.yml           Go test + cross-compile
-│       ├── dev-docs.yml          Quarto site build + OpenMeKit DocC reference
+│       ├── docs.yml              Quarto site + generated API references, deploy to Pages
+│       ├── docs-on-release.yml   Rebuild docs after releases
 │       ├── dev-openmelib.yml     C library multi-platform CI
 │       ├── dev-apple-openmekit.yml   Swift SPM tests (macOS 14 + 15)
 │       ├── dev-apple-apps.yml    Xcode build + unit tests (iOS, macOS, watchOS)
@@ -136,8 +137,8 @@ openme/
     ├── configuration/            Server config, client config, firewall, NAT
     ├── getting-started/          Step-by-step setup guides
     ├── security/                 Threat model, key management
-    ├── api/                      Go pkgsite auto-generated reference
-    ├── android-sdk/              Kotlin/Android KDoc reference
+    ├── developer/api/            API reference index and generated references
+    ├── developer/android-sdk/    Android SDK guide and generated KDoc reference
     └── faq/
 ```
 
@@ -545,7 +546,8 @@ constants file, never inline in business logic:
 | File | Trigger | What it does |
 |------|---------|--------------|
 | `.github/workflows/dev-cli.yml` | push/PR to `cli/**` | Go vet, `go test -race` and a ≥95% statement-coverage gate on Linux/macOS/Windows, cross-compile for 5 targets |
-| `.github/workflows/dev-docs.yml` | push/PR to `docs/**`, `apple/OpenMeKit/**` | `quarto render` + DocC reference, deploy to GitHub Pages |
+| `.github/workflows/docs.yml` | relevant pushes to `main`, manual dispatch | Render Quarto, generate Swift/Android/C#/C references, verify and deploy to GitHub Pages |
+| `.github/workflows/docs-on-release.yml` | published release or successful release workflow | Dispatch the docs workflow on `main` |
 | `.github/workflows/dev-openmelib.yml` | push/PR to `c/openmelib/**` | CMake matrix (6 jobs), ARM cross-compile, bare-metal arm-none-eabi, Arduino CLI (5 boards), ESP-IDF (4 targets), cppcheck |
 | `.github/workflows/dev-apple-openmekit.yml` | push/PR to `apple/OpenMeKit/**` | `swift test` on macOS 14 + 15; SPM package cache |
 | `.github/workflows/dev-apple-apps.yml` | push/PR to `apple/**` | `xcodebuild test` for openme-ios (iPhone Simulator) and openme-macos; `xcodebuild build` for openme-watch |

@@ -82,7 +82,7 @@ Task {
 The full DocC API reference is generated from source and published with each
 release of the documentation site:
 
-[**→ OpenMeKit Swift API Reference**](/docs/api/swift/documentation/openmekit/)
+[**→ OpenMeKit Swift API Reference**](/developer/api/swift/documentation/openmekit/)
 
 To generate locally:
 
