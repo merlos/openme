@@ -13,6 +13,7 @@ CREATE_SUBDIRS         = NO
 INPUT                  = include src
 FILE_PATTERNS          = *.h *.c
 RECURSIVE              = NO
+EXCLUDE                = src/openmelib.h
 EXCLUDE_PATTERNS       = */monocypher* */openme_sha256*
 
 # Extraction
