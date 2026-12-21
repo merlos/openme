@@ -17,6 +17,9 @@
   "build": {
     "content": [
       {
+        "files": [ "index.md" ]
+      },
+      {
         "files": [ "api/**.yml", "api/index.md" ]
       },
       {
@@ -25,7 +28,7 @@
         "dest": "articles"
       }
     ],
-    "dest": "../../docs/api/csharp",
+    "dest": "../../docs/developer/api/csharp",
     "globalMetadata": {
       "_appTitle": "OpenMeKit (.NET)",
       "_appFooter": "openme — Single Packet Authentication | MIT License",

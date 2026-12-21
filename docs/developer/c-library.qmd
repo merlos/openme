@@ -110,7 +110,7 @@ See `c/openmelib/examples/esp32_idf/` in the monorepo for a complete project.
 The full Doxygen API reference is generated from source and published with
 each release of the documentation site:
 
-[**→ openmelib Doxygen Reference**](/docs/api/c/index.html)
+[**→ openmelib Doxygen Reference**](/developer/api/c/)
 
 The public API header is also available on GitHub:
 [`include/openmelib.h`](https://github.com/merlos/openme/blob/main/c/openmelib/include/openmelib.h).

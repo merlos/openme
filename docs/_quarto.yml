@@ -77,17 +77,17 @@ website:
           - developer/c-library.qmd
           - section: "Generated API References"
             contents:
-              - api/index.qmd
+              - developer/api/index.qmd
               - text: "Android KDoc Reference"
-                href: android-sdk/index.qmd
+                href: developer/android-sdk/index.qmd
               - text: "Go (pkg.go.dev) ↗"
-                href: https://pkg.go.dev/github.com/merlos/openme
+                href: https://pkg.go.dev/github.com/merlos/openme/cli
               - text: "Swift DocC Reference"
-                href: api/swift/documentation/openmekit/
+                href: developer/api/swift/documentation/openmekit/
               - text: "C# DocFX Reference"
-                href: api/csharp/index.html
+                href: developer/api/csharp/index.html
               - text: "C Doxygen Reference"
-                href: api/c/index.html
+                href: developer/api/c/index.html
       - section: "Troubleshooting"
         contents:
           - troubleshooting/index.qmd

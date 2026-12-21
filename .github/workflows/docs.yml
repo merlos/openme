@@ -1,19 +1,17 @@
 name: Docs
 
 on:
-  #push:
-  #  branches:
-  #    - main
-  #  paths:
-  #    - 'docs/**'
-  #    - 'website/**'
-  #    - 'apple/OpenMeKit/**'
-  #    - 'android/openmekit/**'
-  #    - 'c/openmelib/include/**'
-  #    - 'c/openmelib/src/**'
-  #    - 'c/openmelib/Doxyfile'
-  #    - 'windows/OpenMeKit/**'
-  #    - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'website/**'
+      - 'apple/OpenMeKit/**'
+      - 'android/**'
+      - 'c/openmelib/**'
+      - 'windows/OpenMeKit/**'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/docs-on-release.yml'
   workflow_dispatch:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
@@ -35,8 +33,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-        with:
-          ref: main
 
       - name: Generate DocC (OpenMeKit)
         working-directory: apple/OpenMeKit
@@ -46,7 +42,7 @@ jobs:
             --target OpenMeKit \
             --output-path swift-docs \
             --transform-for-static-hosting \
-            --hosting-base-path /docs/api/swift
+            --hosting-base-path /docs/developer/api/swift
 
       # Tar the output so colons in DocC filenames (e.g. parse(yaml:).json)
       # make it cross platform safe -  don't trip the NTFS-safe check in actions/upload-artifact.
@@ -67,8 +63,21 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-        with:
-          ref: main
+
+      # Render before generating API references so Quarto cannot alter them.
+      - uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Generate _variables.yml (latest release versions)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash docs/scripts/gen-variables.sh
+
+      - name: Render docs
+        run: quarto render
+        working-directory: docs
 
       # ── C library: Doxygen ─────────────────────────────────────────────────
       - name: Install Doxygen
@@ -78,8 +87,8 @@ jobs:
         run: |
           cd c/openmelib
           doxygen Doxyfile
-          mkdir -p ../../docs/api/c
-          cp -r html/. ../../docs/api/c/
+          mkdir -p ../../docs/developer/api/c
+          cp -r html/. ../../docs/developer/api/c/
 
       # ── Android: Dokka ─────────────────────────────────────────────────────
       - name: Set up JDK 17 (Dokka)
@@ -95,15 +104,20 @@ jobs:
           chmod +x gradlew
           ./gradlew openmekit:dokkaHtml
         # Output path is configured in openmekit/build.gradle.kts:
-        # rootProject.file("../docs/android-sdk/openmekit")
+        # rootProject.file("../docs/developer/android-sdk/openmekit")
 
       # ── C# / .NET: DocFX ───────────────────────────────────────────────────
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.x'
+
       - name: Install DocFX
         run: dotnet tool install -g docfx
 
       - name: Generate API reference (C# — OpenMeKit .NET)
         run: docfx windows/OpenMeKit/docfx.json
-        # Output path is configured in docfx.json → docs/api/csharp/
+        # Output path is configured in docfx.json → docs/developer/api/csharp/
 
       # ── Swift: download DocC artifact produced by docs-swift job ───────────
       - name: Download DocC reference (Swift)
@@ -114,32 +128,52 @@ jobs:
 
       - name: Extract DocC reference
         run: |
-          mkdir -p docs/api/swift
+          mkdir -p docs/developer/api/swift
           tar -xzf /tmp/swift-docc-artifact/swift-docc.tar.gz \
-            -C docs/api/swift --strip-components=1
-
-      # ── Quarto render ──────────────────────────────────────────────────────
-      - uses: quarto-dev/quarto-actions/setup@v2
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      # ── Inject release versions into _variables.yml ────────────────────────
-      - name: Generate _variables.yml (latest release versions)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash docs/scripts/gen-variables.sh
-
-      - name: Render docs
-        run: quarto render
-        working-directory: docs
+            -C docs/developer/api/swift --strip-components=1
 
       # ── Assemble final site ────────────────────────────────────────────────
       - name: Assemble site (website at root, docs at /docs/)
         run: |
+          set -euo pipefail
           mkdir -p _site/docs
           cp -r website/. _site/
           cp -r docs/_site/. _site/docs/
+          mkdir -p _site/docs/developer/api/{c,csharp,swift} _site/docs/developer/android-sdk/openmekit
+          cp -r docs/developer/api/c/. _site/docs/developer/api/c/
+          cp -r docs/developer/api/csharp/. _site/docs/developer/api/csharp/
+          cp -r docs/developer/api/swift/. _site/docs/developer/api/swift/
+          cp -r docs/developer/android-sdk/openmekit/. _site/docs/developer/android-sdk/openmekit/
+
+      - name: Verify published API references
+        run: |
+          set -euo pipefail
+          test -s _site/docs/developer/api/swift/documentation/openmekit/index.html
+          test -s _site/docs/developer/api/swift/data/documentation/openmekit.json
+          test -s _site/docs/developer/api/swift/data/documentation/openmekit/knockservice.json
+          test -s _site/docs/developer/android-sdk/openmekit/index.html
+          test -s '_site/docs/developer/android-sdk/openmekit/-open-me-kit -android/org.merlos.openmekit/-knock-service/index.html'
+          test -s _site/docs/developer/api/csharp/index.html
+          test -s _site/docs/developer/api/csharp/api/OpenMeKit.html
+          test -s _site/docs/developer/api/csharp/api/OpenMeKit.KnockService.html
+          test -s _site/docs/developer/api/c/index.html
+          test -s _site/docs/developer/api/c/openmelib_8h.html
+          node <<'NODE'
+          const fs = require('node:fs');
+          const html = fs.readFileSync('_site/docs/developer/api/index.html', 'utf8');
+          const base = 'https://example.invalid/docs/developer/api/';
+          const links = [...html.matchAll(/href="([^"]+)"/g)]
+            .map((match) => new URL(match[1], base).href);
+          for (const url of [
+            'https://pkg.go.dev/github.com/merlos/openme/cli',
+            'https://example.invalid/docs/developer/api/swift/documentation/openmekit/',
+            'https://example.invalid/docs/developer/android-sdk/openmekit/',
+            'https://example.invalid/docs/developer/api/csharp/',
+            'https://example.invalid/docs/developer/api/c/',
+          ]) {
+            if (!links.includes(url)) throw new Error(`Missing API link: ${url}`);
+          }
+          NODE
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4

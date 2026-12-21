@@ -1,7 +1,9 @@
 # =============================================================================
 # docs-on-release.yml
 #
-# Triggers the Docs workflow on main whenever any release is published.
+# Triggers the Docs workflow on main after a release is published or a
+# release workflow succeeds. Releases created with GITHUB_TOKEN do not emit
+# release events that trigger other workflows.
 # The Docs workflow deploys to GitHub Pages, which only allows deployments
 # from protected refs (main).  This workflow runs under the tag ref but only
 # dispatches docs.yml on main — it never deploys anything itself.
@@ -13,6 +15,17 @@ name: Trigger docs rebuild on release
 on:
   release:
     types: [published]
+  workflow_run:
+    workflows:
+      - Release — Android App
+      - Release — CLI
+      - Release — C openmelib
+      - Release — C# OpenMeKit
+      - Release — Kotlin OpenMeKit
+      - Release — Swift OpenMeKit
+      - Release — macOS App
+      - Release — Windows App
+    types: [completed]
 
 permissions:
   actions: write
@@ -20,6 +33,7 @@ permissions:
 jobs:
   trigger:
     name: Re-trigger Docs workflow on main
+    if: github.event_name == 'release' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch docs.yml on main

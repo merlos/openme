@@ -4,19 +4,19 @@ description-meta: "Generated API reference documentation for all openme librarie
 ---
 
 openme provides generated API documentation for every official library.
-Each reference is built automatically from source by the
+The Swift, Kotlin, C#, and C references are built from source by the
 [documentation workflow](https://github.com/merlos/openme/blob/main/.github/workflows/docs.yml)
-and published alongside this site.
+and published alongside this site. The Go reference is hosted on pkg.go.dev.
 
 ## Language References
 
 | Library | Language | Reference |
 |---------|----------|-----------|
 | openme CLI & server | Go | [pkg.go.dev →](https://pkg.go.dev/github.com/merlos/openme/cli) |
-| OpenMeKit | Swift | [DocC Reference →](/docs/api/swift/documentation/openmekit/) |
-| OpenMeKit | Kotlin / Android | [KDoc Reference →](/docs/android-sdk/openmekit/) |
-| OpenMeKit | C# / .NET | [DocFX Reference →](/docs/api/csharp/) |
-| openmelib | C99 | [Doxygen Reference →](/docs/api/c/) |
+| OpenMeKit | Swift | [DocC Reference →](/developer/api/swift/documentation/openmekit/) |
+| OpenMeKit | Kotlin / Android | [KDoc Reference →](/developer/android-sdk/openmekit/) |
+| OpenMeKit | C# / .NET | [DocFX Reference →](/developer/api/csharp/) |
+| openmelib | C99 | [Doxygen Reference →](/developer/api/c/) |
 
 ## Go
 
@@ -38,28 +38,28 @@ and published at **[pkg.go.dev/github.com/merlos/openme/cli](https://pkg.go.dev/
 The Swift package uses [DocC](https://www.swift.org/documentation/docc/) with
 triple-slash `///` doc comments.
 
-→ [OpenMeKit Swift API Reference](/docs/api/swift/documentation/openmekit/)
+→ [OpenMeKit Swift API Reference](/developer/api/swift/documentation/openmekit/)
 
 ## Kotlin / Android
 
 The Android library uses [Dokka](https://kotlinlang.org/docs/dokka-introduction.html)
 with KDoc `/** */` block comments.
 
-→ [OpenMeKit Android KDoc Reference](/docs/android-sdk/openmekit/)
+→ [OpenMeKit Android KDoc Reference](/developer/android-sdk/openmekit/)
 
 ## C# / .NET
 
 The .NET library uses [DocFX](https://dotnet.github.io/docfx/) with XML
 `<summary>` doc comments.
 
-→ [OpenMeKit .NET API Reference](/docs/api/csharp/)
+→ [OpenMeKit .NET API Reference](/developer/api/csharp/)
 
 ## C (openmelib)
 
 The C library uses [Doxygen](https://www.doxygen.nl/) `/** */` block comments
 on all public symbols in `include/openmelib.h`.
 
-→ [openmelib Doxygen Reference](/docs/api/c/)
+→ [openmelib Doxygen Reference](/developer/api/c/)
 
 ## Documentation Standards
 

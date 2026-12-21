@@ -1,6 +1,6 @@
 # Doxyfile for openmelib — C99 SPA knock library
 # Generated documentation is placed in html/ (relative to this file).
-# The docs CI workflow copies html/ → docs/api/c/ in the Quarto site.
+# The docs CI workflow copies html/ → docs/developer/api/c/ in the Quarto site.
 
 PROJECT_NAME           = "openmelib"
 PROJECT_BRIEF          = "Pure C99 SPA knock library — Arduino, ESP32, POSIX desktop"
