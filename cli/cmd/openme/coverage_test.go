@@ -14,6 +14,7 @@ import (
 	"github.com/merlos/openme/cli/internal/config"
 	"github.com/merlos/openme/cli/internal/crypto"
 	"github.com/merlos/openme/cli/internal/firewall"
+	"github.com/merlos/openme/cli/internal/health"
 	"github.com/merlos/openme/cli/internal/server"
 	"github.com/merlos/openme/cli/testdata/commandstub"
 	"github.com/spf13/cobra"
@@ -267,7 +268,9 @@ func TestKnockWorkflowSeams(t *testing.T) {
 		knock, healthCheck, sleep = origKnock, origHealth, origSleep
 	})
 	knock = func(*client.KnockOptions) error { return nil }
-	healthCheck = func(string, uint16, time.Duration) bool { return true }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) {
+		return health.Status{ExpiresAt: time.Now().Add(time.Minute), Remaining: time.Minute}, nil
+	}
 	sleep = func(time.Duration) {}
 
 	if err := runKnock("", "192.0.2.10"); err != nil {
@@ -283,7 +286,7 @@ func TestKnockWorkflowSeams(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	healthCheck = func(string, uint16, time.Duration) bool { return false }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) { return health.Status{}, os.ErrNotExist }
 	if err := runPostKnockCheck(""); err == nil {
 		t.Fatal("closed health port should fail")
 	}
@@ -484,7 +487,7 @@ func TestCobraClientArgumentBranches(t *testing.T) {
 		knock, healthCheck, sleep, notifyContext = origKnock, origHealth, origSleep, origNotify
 	})
 	knock = func(*client.KnockOptions) error { return nil }
-	healthCheck = func(string, uint16, time.Duration) bool { return false }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) { return health.Status{}, os.ErrNotExist }
 	sleep = func(time.Duration) {}
 	notifyContext = func(ctx context.Context, _ ...os.Signal) (context.Context, context.CancelFunc) {
 		canceled, cancel := context.WithCancel(ctx)
@@ -692,7 +695,9 @@ func TestKnockErrorAndPostCommandBranches(t *testing.T) {
 		knock, healthCheck, sleep, notifyContext = origKnock, origHealth, origSleep, origNotify
 	})
 	knock = func(*client.KnockOptions) error { return nil }
-	healthCheck = func(string, uint16, time.Duration) bool { return true }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) {
+		return health.Status{ExpiresAt: time.Now().Add(time.Minute), Remaining: time.Minute}, nil
+	}
 	sleep = func(time.Duration) {}
 	notifyContext = func(ctx context.Context, _ ...os.Signal) (context.Context, context.CancelFunc) {
 		canceled, cancel := context.WithCancel(ctx)
@@ -789,7 +794,9 @@ func TestMainRootAndClientSuccessBranches(t *testing.T) {
 	t.Cleanup(func() {
 		healthCheck, sleep, knock, notifyContext = origHealth, origSleep, origKnock, origNotify
 	})
-	healthCheck = func(string, uint16, time.Duration) bool { return true }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) {
+		return health.Status{ExpiresAt: time.Now().Add(time.Minute), Remaining: time.Minute}, nil
+	}
 	sleep = func(time.Duration) {}
 	knock = func(*client.KnockOptions) error { return nil }
 	notifyContext = func(ctx context.Context, _ ...os.Signal) (context.Context, context.CancelFunc) {
@@ -911,7 +918,9 @@ func TestRemainingCLIBehaviorBranches(t *testing.T) {
 	t.Cleanup(func() {
 		healthCheck, sleep, knock, notifyContext = origHealth, origSleep, origKnock, origNotify
 	})
-	healthCheck = func(string, uint16, time.Duration) bool { return true }
+	healthCheck = func(*config.Profile, time.Duration) (health.Status, error) {
+		return health.Status{ExpiresAt: time.Now().Add(time.Minute), Remaining: time.Minute}, nil
+	}
 	sleep = func(time.Duration) {}
 	knock = func(*client.KnockOptions) error { return nil }
 	var cancelContinuous context.CancelFunc

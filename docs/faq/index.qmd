@@ -74,10 +74,10 @@ WireGuard tunnel.
 
 ### Why does openme status fail before knocking?
 
-The TCP health port is never permanently open — it is added as a firewall rule
-alongside your other ports only after a valid knock, and removed after
-`knock_timeout`. This is intentional: an always-open health port would make
-the server visible to scanners.
+The TLS health service requires both an authorized client and an active grant
+for the connecting IP. Its firewall allow rule is added after a valid knock and
+removed after `knock_timeout`. The base firewall must filter the port; see the
+[health protocol](../protocol/health-check.qmd).
 
 To check the health port in one command: `openme status --knock`
 

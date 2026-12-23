@@ -67,6 +67,7 @@ website:
       - section: "Protocol"
         contents:
           - protocol/index.qmd
+          - protocol/health-check.qmd
       - section: "For Developers"
         contents:
           - developer/index.qmd

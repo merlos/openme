@@ -120,23 +120,6 @@ func BuildPacket(opts *KnockOptions) ([]byte, error) {
 	return pkt, nil
 }
 
-// HealthCheck attempts a TCP connection to the server's health port and returns
-// true if the connection succeeds.
-//
-// Important: the health port is only open after a successful knock. A false
-// return may mean the server is unreachable, but it more commonly means the
-// client has not knocked yet (or the knock_timeout has expired).
-// Use openme status --knock to knock and check in one step.
-func HealthCheck(host string, port uint16, timeout time.Duration) bool {
-	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
-	conn, err := net.DialTimeout("tcp", addr, timeout)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
-}
-
 // normaliseTargetIP converts a nil or wildcard IP to the canonical zero form.
 // All-zero 16 bytes signals the server to use the knock packet's source IP.
 func normaliseTargetIP(ip net.IP) net.IP {

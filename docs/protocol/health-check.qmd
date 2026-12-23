@@ -1,0 +1,96 @@
+---
+title: "Authenticated Health Protocol"
+---
+
+The Go server and CLI support a short, authenticated TCP health exchange. It is
+separate from the [165-byte UDP knock protocol](index.qmd), which is unchanged.
+The names `OPENME` and `MIOPEN` refer to Gomaspuminglish and the original
+Python-based implementation.
+
+## Transport and identities
+
+The TCP listener uses TLS 1.3 and mutual certificate authentication. Both
+certificates are self-signed; no CA is needed. The client pins the server's
+32-byte Ed25519 health public key (`server_health_pubkey`); the server accepts
+only registered, unexpired client Ed25519 keys with health access enabled. TLS
+proves possession of the respective private keys. Both peers validate certificate
+validity dates, so their clocks must be reasonably accurate. The server's TLS
+key is independent of its existing X25519 knock key. Distribute the pin over a
+trusted channel, never by trusting the first network connection. A wrong or
+missing pin fails the check; there is no plaintext or unauthenticated fallback.
+
+`openme init` generates the server health key. Existing installations can run:
+
+```bash
+sudo openme health-init
+sudo systemctl restart openme
+```
+
+The command refuses to overwrite an existing health identity. Securely add the
+printed `server_health_pubkey` to **each existing client profile**. Set
+`server_health_port` if the server's TCP `health_port` differs from its UDP
+port; otherwise it defaults to `server_udp_port`. New `openme add` profiles and
+QR payloads include these settings. Other client platforms do not yet implement
+the authenticated health exchange. Existing server configurations without a
+health identity still accept knocks, but the health listener is disabled until
+migrated. Server configuration and registered client keys are loaded at startup;
+restart the server after changing them or revoking a client.
+
+## Exchange
+
+After successful TLS authentication the client sends exactly one ASCII line:
+
+```text
+OPENME\n
+```
+
+For an active grant, the server replies with one line:
+
+```text
+MIOPEN expires_at=2026-12-23T12:34:56.789Z remaining_ms=25000\n
+```
+
+`expires_at` is an RFC 3339 UTC timestamp ending in `Z`. `remaining_ms` is a
+nonnegative decimal integer, calculated when the response is generated. Fields
+are space-separated `name=value` pairs; order is not significant. Both fields
+are required, duplicate or malformed fields are invalid, and clients ignore
+unknown fields. Names and commands are case-sensitive. Lines end in LF only;
+CRLF and extra whitespace are not accepted. The maximum line length is 512
+bytes including LF. One request and one response are allowed per connection;
+the server closes the connection afterward. Connections have short deadlines
+and are limited in number.
+
+For an invalid request or absent matching active grant, the server replies
+`KO\n` and closes. If TLS authentication fails, the connection is closed without
+an application response. Oversized or incomplete lines may instead be closed on
+error or timeout. No detailed error is sent to the client.
+
+The grant must belong to the authenticated client and the TCP connection's
+source IP. A knock for a different target IP can only be checked from that IP.
+Clients behind the same NAT cannot query one another's grants. A health check
+never renews the grant. If a previous grant is still active, a successful check
+after a new knock does not prove that the latest knock was accepted.
+`disable_health_port` disables health access for that client even if another
+port configuration overlaps the health port.
+
+## Expiry and firewall considerations
+
+The response is a snapshot of the scheduled expiry, not a guarantee: a later
+knock, server shutdown, firewall changes, or an error can change the outcome.
+Use `remaining_ms` with a monotonic timer, a safety margin for network delay, and
+bounded retries when planning renewal. The CLI currently reports expiry; it
+does not schedule automatic renewal from it.
+
+Expiry means this client's temporary grant is scheduled to end. Firewall rules
+are IP-based: another active grant for the same IP and port can keep the port
+open beyond this client's deadline, and others sharing that IP can use it.
+Depending on firewall connection-tracking rules, an SSH or other TCP connection
+already established may continue afterwards. The health connection itself is
+short-lived and does not provide a persistent session.
+
+The listener binds while the server is running. Configure the base firewall to
+filter its TCP port; with `drop_ports: true`, openme includes the health port in
+its DROP rules. Other firewall rules may take precedence. TLS protects contents
+and identities at the application layer, but traffic metadata and a reachable
+TLS service can still be observed. A TCP connect alone does not prove a knock
+or health check succeeded.

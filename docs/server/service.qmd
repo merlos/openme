@@ -96,7 +96,7 @@ running server). Use `sudo` unless the invoking user owns the file.
 
 ## Verify {#verify}
 
-After a client has knocked, verify the full round trip:
+After a client has knocked, check its current authenticated grant:
 
 ```bash
 # Knock and immediately check the health port (end-to-end test)
@@ -107,6 +107,8 @@ openme status
 ```
 
 ::: {.callout-note}
-The health port is **never permanently open**. It is only reachable for the
-duration of `knock_timeout` (default 30 s) after a valid knock.
+The TLS health listener runs while the server is running. Configure the base
+firewall to filter its TCP port; a valid knock grants temporary access for
+`knock_timeout` (default 30 s). The endpoint also checks the client's identity
+and active grant. See [Authenticated Health Protocol](../protocol/health-check.qmd).
 :::
