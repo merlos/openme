@@ -1,5 +1,15 @@
 # openme
 
+[![CLI](https://github.com/merlos/openme/actions/workflows/dev-cli.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-cli.yml)
+[![C library](https://github.com/merlos/openme/actions/workflows/dev-openmelib.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-openmelib.yml)
+[![Apple library](https://github.com/merlos/openme/actions/workflows/dev-apple-openmekit.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-apple-openmekit.yml)
+[![Apple apps](https://github.com/merlos/openme/actions/workflows/dev-apple-apps.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-apple-apps.yml)
+[![Android](https://github.com/merlos/openme/actions/workflows/dev-android.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-android.yml)
+[![Windows](https://github.com/merlos/openme/actions/workflows/dev-windows.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/dev-windows.yml)
+[![Documentation](https://github.com/merlos/openme/actions/workflows/docs.yml/badge.svg)](https://github.com/merlos/openme/actions/workflows/docs.yml)
+[![Latest release](https://img.shields.io/github/v/release/merlos/openme)](https://github.com/merlos/openme/releases)
+[![License](https://img.shields.io/github/license/merlos/openme)](LICENSE)
+
 > Open your firewall with a single encrypted packet. Nothing else is ever visible.
 
 openme is a **Single Packet Authentication (SPA)** tool. To a port scanner, every port is always closed. Only clients holding a valid Ed25519 key can send a knock that temporarily opens a firewall rule — and the knock itself looks like random noise on the wire.
