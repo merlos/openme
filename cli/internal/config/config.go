@@ -161,6 +161,11 @@ type ServerConfig struct {
 		// Defaults to the same value as UDPPort.
 		HealthPort uint16 `yaml:"health_port"`
 
+		// HealthPrivateKey is the base64 Ed25519 seed used by the TLS health service.
+		HealthPrivateKey string `yaml:"health_private_key,omitempty"`
+		// HealthPublicKey is the corresponding public key distributed to clients.
+		HealthPublicKey string `yaml:"health_public_key,omitempty"`
+
 		// Firewall selects the firewall backend: "iptables" or "nft".
 		Firewall string `yaml:"firewall"`
 
@@ -247,6 +252,11 @@ type Profile struct {
 
 	// ServerUDPPort is the UDP port to send knock packets to.
 	ServerUDPPort uint16 `yaml:"server_udp_port"`
+
+	// ServerHealthPort defaults to ServerUDPPort when omitted.
+	ServerHealthPort uint16 `yaml:"server_health_port,omitempty"`
+	// ServerHealthPubKey pins the server's base64 Ed25519 TLS public key.
+	ServerHealthPubKey string `yaml:"server_health_pubkey,omitempty"`
 
 	// ServerPubKey is the base64-encoded Curve25519 public key of the server.
 	ServerPubKey string `yaml:"server_pubkey"`
@@ -371,6 +381,65 @@ func updateClientsInAST(existing []byte, clients map[string]*ClientEntry) ([]byt
 		return nil, fmt.Errorf("closing yaml encoder: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// AddHealthIdentity adds the TLS key pair to an existing configuration without
+// changing its other settings. It refuses to overwrite an existing identity.
+// Example: err := AddHealthIdentity(path, privateBase64, publicBase64).
+// See https://openme.merlos.org/docs/protocol/health-check.html.
+func AddHealthIdentity(path, privateKey, publicKey string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("invalid server config")
+	}
+	root := doc.Content[0]
+	var server *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "server" {
+			server = root.Content[i+1]
+			break
+		}
+	}
+	if server == nil || server.Kind != yaml.MappingNode {
+		return fmt.Errorf("server config missing server mapping")
+	}
+	for i := 0; i+1 < len(server.Content); i += 2 {
+		if server.Content[i].Value == "health_private_key" || server.Content[i].Value == "health_public_key" {
+			return fmt.Errorf("health identity already exists")
+		}
+	}
+	for _, pair := range [][2]string{{"health_private_key", privateKey}, {"health_public_key", publicKey}} {
+		server.Content = append(server.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: pair[0]}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: pair[1]})
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".openme-health-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // SaveServerConfig writes the server config to path, creating directories as needed.

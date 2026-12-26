@@ -23,6 +23,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
@@ -40,6 +41,7 @@ import (
 	"github.com/merlos/openme/cli/internal/config"
 	internlcrypto "github.com/merlos/openme/cli/internal/crypto"
 	"github.com/merlos/openme/cli/internal/firewall"
+	"github.com/merlos/openme/cli/internal/health"
 	"github.com/merlos/openme/cli/internal/qr"
 	"github.com/merlos/openme/cli/internal/server"
 	pkgVersion "github.com/merlos/openme/cli/pkg/version"
@@ -59,7 +61,7 @@ var (
 	notifyContext = signal.NotifyContext
 	sleep         = time.Sleep
 	knock         = client.Knock
-	healthCheck   = client.HealthCheck
+	healthCheck   = checkHealth
 )
 
 var runServer = func(ctx context.Context, opts *server.Options) error {
@@ -95,6 +97,7 @@ to securely and stealthily open firewall ports.`,
 
 	root.AddCommand(
 		newInitCmd(),
+		newHealthInitCmd(),
 		newServeCmd(),
 		newSessionsCmd(),
 		newAddCmd(),
@@ -457,6 +460,10 @@ server:
   private_key: %s
   public_key:  %s
 
+  # Separate Ed25519 identity for the authenticated TLS health service.
+  health_private_key: %s
+  health_public_key: %s
+
 # Named port groups available to clients.
 # Port spec syntax:
 #   22/tcp        — single port, TCP only
@@ -501,6 +508,8 @@ clients: {}
 		ifaceLine,
 		cfg.Server.PrivateKey,
 		cfg.Server.PublicKey,
+		cfg.Server.HealthPrivateKey,
+		cfg.Server.HealthPublicKey,
 	)
 	return os.WriteFile(path, []byte(content), 0o600)
 }
@@ -532,7 +541,13 @@ func runInit(force bool, serverHost string, udpPort uint16, firewallBackend, ifa
 		return fmt.Errorf("generating server keypair: %w", err)
 	}
 
+	healthKP, err := internlcrypto.GenerateEd25519KeyPair()
+	if err != nil {
+		return fmt.Errorf("generating health identity: %w", err)
+	}
 	cfg := config.DefaultServerConfig()
+	cfg.Server.HealthPrivateKey = internlcrypto.EncodeKey(healthKP.PrivateKey.Seed())
+	cfg.Server.HealthPublicKey = internlcrypto.EncodeKey(healthKP.PublicKey)
 	cfg.Server.UDPPort = udpPort
 	cfg.Server.HealthPort = udpPort
 	cfg.Server.Firewall = firewallBackend
@@ -573,6 +588,27 @@ Next steps:
 `, serverConfigPath, serverHost, udpPort, firewallBackend, ifaceDesc, cfg.Server.PublicKey)
 
 	return nil
+}
+
+// newHealthInitCmd provisions a TLS identity for configurations created by
+// older versions without altering the existing knock key or client list.
+func newHealthInitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "health-init", GroupID: "server", Short: "Add a TLS health identity to an existing server config",
+		Args: cobra.NoArgs,
+		RunE: withHelpHint(func(cmd *cobra.Command, args []string) error {
+			kp, err := internlcrypto.GenerateEd25519KeyPair()
+			if err != nil {
+				return err
+			}
+			pub := internlcrypto.EncodeKey(kp.PublicKey)
+			if err := config.AddHealthIdentity(serverConfigPath, internlcrypto.EncodeKey(kp.PrivateKey.Seed()), pub); err != nil {
+				return err
+			}
+			fmt.Printf("Health identity added. Restart the server and securely add this server_health_pubkey to existing client profiles:\n%s\n", pub)
+			return nil
+		}),
+	}
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -634,6 +670,33 @@ func runServe(stateFile, ifaceOverride string) error {
 		return err
 	}
 
+	var healthCert *tls.Certificate
+	if cfg.Server.HealthPrivateKey != "" || cfg.Server.HealthPublicKey != "" {
+		key, err := internlcrypto.DecodeKey(cfg.Server.HealthPrivateKey)
+		if err != nil || (len(key) != ed25519.SeedSize && len(key) != ed25519.PrivateKeySize) {
+			return fmt.Errorf("invalid health private key")
+		}
+		defer func() {
+			for i := range key {
+				key[i] = 0
+			}
+		}()
+		pub, err := internlcrypto.DecodeKey(cfg.Server.HealthPublicKey)
+		if err != nil || !ed25519.NewKeyFromSeed(key[:ed25519.SeedSize]).Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(pub)) {
+			return fmt.Errorf("invalid or mismatched health public key")
+		}
+		cert, err := health.Certificate(key)
+		for i := range key {
+			key[i] = 0
+		}
+		if err != nil {
+			return err
+		}
+		healthCert = &cert
+	} else {
+		log.Warn("TLS health service disabled: configure a health identity; existing knocks remain available")
+	}
+
 	// Set up firewall manager.
 	fw, err := firewall.NewBackend(cfg.Server.Firewall, log, iface)
 	if err != nil {
@@ -663,21 +726,26 @@ func runServe(stateFile, ifaceOverride string) error {
 	fwMgr := firewall.NewManager(fw, cfg.Server.KnockTimeout.Duration, stateFile, log)
 
 	serverOptions := &server.Options{
-		UDPPort:       cfg.Server.UDPPort,
-		HealthPort:    cfg.Server.HealthPort,
+		UDPPort:           cfg.Server.UDPPort,
+		HealthPort:        cfg.Server.HealthPort,
+		HealthCertificate: healthCert,
+		HealthGrant: func(name string, ip net.IP) (time.Time, bool) {
+			return fwMgr.HealthExpiry(name, ip, cfg.Server.HealthPort)
+		},
 		ServerPrivKey: privKey,
 		ReplayWindow:  cfg.Server.ReplayWindow.Duration,
 		Clients:       clients,
 		Interface:     iface,
 		Log:           log,
 		OnKnock: func(clientName string, srcIP, targetIP net.IP, ports []server.PortRule) {
-			log.Info("firewall: IP added", "client", clientName, "ip", targetIP)
 			cfgPorts := make([]config.PortRule, len(ports))
 			for i, p := range ports {
 				cfgPorts[i] = config.PortRule{Port: p.Port, Proto: p.Proto, EndPort: p.EndPort}
 			}
 			if err := fwMgr.Open(clientName, targetIP, cfgPorts); err != nil {
 				log.Error("opening firewall", "err", err)
+			} else {
+				log.Info("firewall: IP added", "client", clientName, "ip", targetIP)
 			}
 		},
 	}
@@ -685,9 +753,7 @@ func runServe(stateFile, ifaceOverride string) error {
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := runServer(ctx, serverOptions); err != nil {
-		return fmt.Errorf("server error: %w", err)
-	}
+	serverErr := runServer(ctx, serverOptions)
 	fwMgr.CloseAll(context.Background())
 	if dropPorts {
 		allPorts, err := allManagedPorts(cfg)
@@ -700,6 +766,9 @@ func runServe(stateFile, ifaceOverride string) error {
 	if err := fw.Teardown(cfg.Server.UDPPort); err != nil {
 		log.Warn("firewall teardown", "err", err)
 	}
+	if serverErr != nil {
+		return fmt.Errorf("server error: %w", serverErr)
+	}
 	return nil
 }
 
@@ -709,11 +778,19 @@ func runServe(stateFile, ifaceOverride string) error {
 // works after a successful knock without any special-casing in the server.
 func buildClientRecords(cfg *config.ServerConfig) ([]*server.ClientRecord, error) {
 	var records []*server.ClientRecord
+	seenKeys := make(map[string]string)
 	for name, entry := range cfg.Clients {
 		pubKeyBytes, err := internlcrypto.DecodeKey(entry.Ed25519PubKey)
 		if err != nil {
 			return nil, fmt.Errorf("client %q: decoding ed25519 pubkey: %w", name, err)
 		}
+		if len(pubKeyBytes) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("client %q: invalid ed25519 public key length", name)
+		}
+		if previous, ok := seenKeys[string(pubKeyBytes)]; ok {
+			return nil, fmt.Errorf("clients %q and %q share an ed25519 public key", previous, name)
+		}
+		seenKeys[string(pubKeyBytes)] = name
 		ports, err := config.EffectivePorts(cfg.Ports, entry)
 		if err != nil {
 			// Unknown port group — warn and skip this client so the server still starts.
@@ -722,9 +799,8 @@ func buildClientRecords(cfg *config.ServerConfig) ([]*server.ClientRecord, error
 		}
 		srvPorts := make([]server.PortRule, 0, len(ports)+1)
 
-		// Prepend the health port so it opens alongside the client's other ports.
-		// This is the only way the health port becomes reachable — it is never
-		// permanently open on the server.
+		// Prepend the health port so its allow rule follows the client's other
+		// ports. Base firewall filtering must be configured separately.
 		if !entry.DisableHealthPort {
 			srvPorts = append(srvPorts, server.PortRule{
 				Port:  cfg.Server.HealthPort,
@@ -736,10 +812,11 @@ func buildClientRecords(cfg *config.ServerConfig) ([]*server.ClientRecord, error
 			srvPorts = append(srvPorts, server.PortRule{Port: p.Port, Proto: p.Proto, EndPort: p.EndPort})
 		}
 		records = append(records, &server.ClientRecord{
-			Name:          name,
-			Ed25519PubKey: ed25519.PublicKey(pubKeyBytes),
-			Ports:         srvPorts,
-			Expires:       entry.Expires,
+			Name:              name,
+			Ed25519PubKey:     ed25519.PublicKey(pubKeyBytes),
+			Ports:             srvPorts,
+			Expires:           entry.Expires,
+			DisableHealthPort: entry.DisableHealthPort,
 		})
 	}
 	return records, nil
@@ -759,6 +836,11 @@ func allManagedPorts(cfg *config.ServerConfig) ([]config.PortRule, error) {
 			seen[key] = struct{}{}
 			result = append(result, r)
 		}
+	}
+
+	// The health listener is also a managed port, even when it is not in a group.
+	if cfg.Server.HealthPort != 0 {
+		addRule(config.PortRule{Port: cfg.Server.HealthPort, Proto: "tcp"})
 	}
 
 	// Expand every named port group.
@@ -817,7 +899,7 @@ By default a single knock is sent. Use --continuous to keep knocking at regular
 intervals (default 25 s) — useful when knock_timeout is short or to maintain
 continuous access. Press Ctrl-C to stop.
 
-Use --check to verify the health port is reachable after each knock.
+Use --check to authenticate the health service and report grant expiry after each knock.
 
 Examples:
   openme knock                              # single knock, default profile
@@ -849,7 +931,7 @@ Examples:
 	cmd.Flags().StringVar(&targetIP, "ip", "0.0.0.0", "target IP to open the firewall for (0.0.0.0 = source IP)")
 	cmd.Flags().BoolVar(&continuous, "continuous", false, "keep knocking at regular intervals until Ctrl-C")
 	cmd.Flags().DurationVar(&interval, "interval", 25*time.Second, "interval between knocks in continuous mode")
-	cmd.Flags().BoolVar(&check, "check", false, "verify the health port is reachable after each knock")
+	cmd.Flags().BoolVar(&check, "check", false, "authenticate the health service and report grant expiry")
 	return cmd
 }
 
@@ -903,6 +985,36 @@ func runKnock(profileName, targetIPStr string) error {
 	return nil
 }
 
+func checkHealth(profile *config.Profile, timeout time.Duration) (health.Status, error) {
+	pin, err := internlcrypto.DecodeKey(profile.ServerHealthPubKey)
+	if err != nil {
+		return health.Status{}, fmt.Errorf("invalid health public key")
+	}
+	private, err := internlcrypto.DecodeKey(profile.PrivateKey)
+	if err != nil {
+		return health.Status{}, fmt.Errorf("invalid client private key")
+	}
+	defer func() {
+		for i := range private {
+			private[i] = 0
+		}
+	}()
+	port := profile.ServerHealthPort
+	if port == 0 {
+		port = profile.ServerUDPPort
+	}
+	return health.Check(net.JoinHostPort(profile.ServerHost, fmt.Sprint(port)), pin, private, timeout)
+}
+
+func printHealth(profile *config.Profile) error {
+	status, err := healthCheck(profile, 3*time.Second)
+	if err != nil {
+		return fmt.Errorf("authenticated health check failed: %w", err)
+	}
+	fmt.Printf("✓ Health grant active until %s (%s remaining).\n", status.ExpiresAt.UTC().Format(time.RFC3339Nano), status.Remaining)
+	return nil
+}
+
 // runPostKnockCheck loads the profile and checks the health port after a knock.
 // It waits briefly for the firewall rule to propagate before connecting.
 func runPostKnockCheck(profileName string) error {
@@ -916,14 +1028,7 @@ func runPostKnockCheck(profileName string) error {
 	}
 	fmt.Println("Waiting for firewall rule to propagate...")
 	sleep(500 * time.Millisecond)
-	fmt.Printf("Checking health port %s:%d (TCP)...\n", profile.ServerHost, profile.ServerUDPPort)
-	if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
-		fmt.Println("✓ Health port is open — authentication succeeded.")
-		return nil
-	}
-	fmt.Println("✗ Health port is still closed after knocking.")
-	fmt.Println("  Check server logs and firewall configuration.")
-	return fmt.Errorf("health port unreachable")
+	return printHealth(profile)
 }
 
 // runKnockContinuous sends a knock every interval until SIGINT/SIGTERM.
@@ -951,10 +1056,8 @@ func runKnockContinuous(profileName, targetIPStr string, interval time.Duration,
 				return
 			}
 			sleep(500 * time.Millisecond)
-			if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
-				fmt.Println("✓ Health port is open.")
-			} else {
-				fmt.Println("✗ Health port is closed.")
+			if err := printHealth(profile); err != nil {
+				fmt.Fprintf(os.Stderr, "Health check error: %v\n", err)
 			}
 		}
 	}
@@ -987,15 +1090,12 @@ func newStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "status [profile]",
 		GroupID: "client",
-		Short:   "Check if the health port is open (requires prior authentication)",
-		Long: `Check reachability of the server's TCP health port.
+		Short:   "Check an authenticated health grant and its expiry",
+		Long: `Check an active firewall grant using the authenticated TLS health service.
 
-The health port is only open after a successful knock — it is never permanently
-accessible. Running openme status without --knock requires you to have already
-knocked (within the knock_timeout window).
+Running openme status without --knock requires an active grant for this client
+and connecting IP. Use --knock to send a knock before checking.`,
 
-Use --knock to perform a knock first, then check the health port. This
-validates the full authentication round trip end-to-end.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: withHelpHint(func(cmd *cobra.Command, args []string) error {
 			profileName := ""
@@ -1009,9 +1109,8 @@ validates the full authentication round trip end-to-end.`,
 	return cmd
 }
 
-// runStatus checks whether the server's TCP health port is reachable.
-// If knockFirst is true it sends a knock packet first and waits briefly before
-// checking, validating the full authentication round trip end-to-end.
+// runStatus authenticates the health service and reports the active grant.
+// If knockFirst is true it sends a knock and waits briefly before checking.
 func runStatus(profileName string, knockFirst bool) error {
 	cfg, err := config.LoadClientConfig(clientConfigPath)
 	if err != nil {
@@ -1032,21 +1131,7 @@ func runStatus(profileName string, knockFirst bool) error {
 		sleep(500 * time.Millisecond)
 	}
 
-	fmt.Printf("Checking health port %s:%d (TCP)...\n", profile.ServerHost, profile.ServerUDPPort)
-	if healthCheck(profile.ServerHost, profile.ServerUDPPort, 3*time.Second) {
-		fmt.Println("✓ Health port is open — authentication succeeded.")
-		return nil
-	}
-
-	if knockFirst {
-		fmt.Println("✗ Health port is still closed after knocking.")
-		fmt.Println("  Check server logs and firewall configuration.")
-	} else {
-		fmt.Println("✗ Health port is closed.")
-		fmt.Println("  The health port is only open after a successful knock.")
-		fmt.Println("  Try: openme status --knock")
-	}
-	return fmt.Errorf("health port unreachable")
+	return printHealth(profile)
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1150,11 +1235,13 @@ func runAdd(name string, showQR bool, qrOut string, expires, portsCSV, profileNa
 	clientCfg := &config.ClientConfig{
 		Profiles: map[string]*config.Profile{
 			profileName: {
-				ServerHost:    cfg.Server.Host,
-				ServerUDPPort: cfg.Server.UDPPort,
-				ServerPubKey:  cfg.Server.PublicKey,
-				PrivateKey:    internlcrypto.EncodeKey(kp.PrivateKey),
-				PublicKey:     internlcrypto.EncodeKey(kp.PublicKey),
+				ServerHost:         cfg.Server.Host,
+				ServerUDPPort:      cfg.Server.UDPPort,
+				ServerHealthPort:   cfg.Server.HealthPort,
+				ServerHealthPubKey: cfg.Server.HealthPublicKey,
+				ServerPubKey:       cfg.Server.PublicKey,
+				PrivateKey:         internlcrypto.EncodeKey(kp.PrivateKey),
+				PublicKey:          internlcrypto.EncodeKey(kp.PublicKey),
 			},
 		},
 	}
@@ -1171,12 +1258,14 @@ func runAdd(name string, showQR bool, qrOut string, expires, portsCSV, profileNa
 	// QR code.
 	if showQR || qrOut != "" {
 		payload := &qr.Payload{
-			ProfileName:   profileName,
-			ServerHost:    cfg.Server.Host,
-			ServerUDPPort: cfg.Server.UDPPort,
-			ServerPubKey:  cfg.Server.PublicKey,
-			ClientPrivKey: internlcrypto.EncodeKey(kp.PrivateKey),
-			ClientPubKey:  internlcrypto.EncodeKey(kp.PublicKey),
+			ProfileName:        profileName,
+			ServerHost:         cfg.Server.Host,
+			ServerUDPPort:      cfg.Server.UDPPort,
+			ServerHealthPort:   cfg.Server.HealthPort,
+			ServerHealthPubKey: cfg.Server.HealthPublicKey,
+			ServerPubKey:       cfg.Server.PublicKey,
+			ClientPrivKey:      internlcrypto.EncodeKey(kp.PrivateKey),
+			ClientPubKey:       internlcrypto.EncodeKey(kp.PublicKey),
 		}
 		fmt.Println("\n⚠ WARNING: QR contains the client private key. Treat it as a secret!")
 		if err := qr.Generate(payload, &qr.GenerateOptions{

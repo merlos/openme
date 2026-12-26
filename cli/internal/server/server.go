@@ -7,15 +7,15 @@
 //  4. Checks timestamp freshness and nonce uniqueness (replay protection).
 //  5. Opens firewall rules (including the TCP health port) for the client's IP.
 //
-// The TCP health port is NOT permanently open. It is treated as a regular
-// port rule and opened by the firewall manager only after a successful knock,
-// for the duration of knock_timeout. This means openme status can only succeed
-// after a valid knock — confirming the full authentication round trip worked.
+// The TLS health listener is subject to firewall filtering and separately checks
+// client identity and the active grant. Its firewall rule is opened by a valid
+// knock for knock_timeout; base filtering must also be configured.
 package server
 
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	internlcrypto "github.com/merlos/openme/cli/internal/crypto"
+	"github.com/merlos/openme/cli/internal/health"
 	"github.com/merlos/openme/cli/pkg/protocol"
 )
 
@@ -53,6 +54,9 @@ type ClientRecord struct {
 
 	// Expires is an optional expiry time for this client's key.
 	Expires *time.Time
+
+	// DisableHealthPort prevents this client from using the health service.
+	DisableHealthPort bool
 }
 
 // Options holds server startup configuration.
@@ -61,9 +65,14 @@ type Options struct {
 	UDPPort uint16
 
 	// HealthPort is the TCP port used for post-knock liveness checks.
-	// It is opened by the firewall manager alongside the client's other ports
-	// after a successful knock. It is never permanently open.
+	// Its firewall rule is opened alongside the client's other ports after a
+	// successful knock. Base firewall filtering must be configured separately.
 	HealthPort uint16
+
+	// HealthCertificate enables the TLS listener when non-nil.
+	HealthCertificate *tls.Certificate
+	// HealthGrant checks the active grant for an authenticated client and IP.
+	HealthGrant health.Grant
 
 	// ServerPrivKey is the server's Curve25519 private key (32 bytes).
 	ServerPrivKey [internlcrypto.Curve25519KeySize]byte
@@ -103,10 +112,11 @@ func New(opts *Options) *Server {
 	}
 }
 
-// Run starts the UDP listener. It blocks until ctx is cancelled.
-// The health port is managed entirely by the firewall — this method no longer
-// opens any TCP listener of its own.
+// Run starts the UDP listener and, when configured, the TLS health listener.
+// It blocks until ctx is cancelled or a listener fails.
 func (s *Server) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	addr := fmt.Sprintf(":%d", s.opts.UDPPort)
 	conn, err := listenPacket("udp", addr)
 	if err != nil {
@@ -114,11 +124,32 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	defer conn.Close()
 
+	var healthErr chan error
+	if s.opts.HealthCertificate != nil {
+		if s.opts.HealthGrant == nil {
+			return fmt.Errorf("health grant lookup is not configured")
+		}
+		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", s.opts.HealthPort))
+		if err != nil {
+			return fmt.Errorf("listening for health checks: %w", err)
+		}
+		healthCtx, cancelHealth := context.WithCancel(ctx)
+		defer cancelHealth()
+		healthErr = make(chan error, 1)
+		go func() {
+			err := health.Serve(healthCtx, listener, *s.opts.HealthCertificate, s.identifyHealthClient, s.opts.HealthGrant)
+			healthErr <- err
+			if err != nil {
+				conn.Close()
+			}
+		}()
+	}
+
 	s.opts.Log.Info("openme server listening",
 		"udp_port", s.opts.UDPPort,
 		"health_port", s.opts.HealthPort,
 		"interface", ifaceLogVal(s.opts.Interface),
-		"note", "health port is closed until a client authenticates",
+		"note", "health access requires TLS authentication and an active grant",
 	)
 
 	go func() {
@@ -133,12 +164,16 @@ func (s *Server) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return nil
+			case healthFailure := <-healthErr:
+				return healthFailure
 			default:
 				s.opts.Log.Warn("UDP read error", "err", err)
 				continue
 			}
 		}
-		go s.handlePacket(buf[:n], srcAddr)
+		// The read buffer is reused on the next iteration; each handler owns its copy.
+		packet := append([]byte(nil), buf[:n]...)
+		go s.handlePacket(packet, srcAddr)
 	}
 }
 
@@ -215,6 +250,15 @@ func (s *Server) handlePacket(raw []byte, srcAddr net.Addr) {
 		// client.Ports already includes the health port rule (injected by buildClientRecords).
 		s.opts.OnKnock(client.Name, srcIP, targetIP, client.Ports)
 	}
+}
+
+func (s *Server) identifyHealthClient(key ed25519.PublicKey) (string, bool) {
+	for _, c := range s.opts.Clients {
+		if !c.DisableHealthPort && c.Ed25519PubKey.Equal(key) && (c.Expires == nil || time.Now().Before(*c.Expires)) {
+			return c.Name, true
+		}
+	}
+	return "", false
 }
 
 // findClient iterates registered clients and returns the first whose Ed25519

@@ -122,12 +122,14 @@ openme knock   # opens the firewall rule, then runs post_knock (e.g., ssh)
 ## Health Check {#status}
 
 ```bash
-openme status           # check if the health port is reachable
+openme status           # authenticate and report the active grant's expiry
 openme status --knock   # knock first, then check
 ```
 
-The health port is only reachable for `knock_timeout` seconds (default 30 s)
-after a valid knock.
+The authenticated health service reports the scheduled grant expiry. Configure
+firewall filtering for the health TCP port; access is granted for
+`knock_timeout` (default 30 s) after a valid knock. See the
+[health protocol](../protocol/health-check.qmd) for TLS setup and upgrade steps.
 
 ---
 

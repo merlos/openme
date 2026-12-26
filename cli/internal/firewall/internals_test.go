@@ -72,6 +72,7 @@ func TestManagerPersistenceRefreshAndSessions(t *testing.T) {
 
 	// Trigger expiry after the persistence and refresh checks, without a short setup deadline.
 	mgr.mu.Lock()
+	mgr.sessions[ruleKey(net.ParseIP("192.0.2.1"), ports)].entry.ExpiresAt = time.Now().Add(-time.Second)
 	mgr.sessions[ruleKey(net.ParseIP("192.0.2.1"), ports)].timer.Reset(0)
 	mgr.mu.Unlock()
 

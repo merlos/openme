@@ -24,6 +24,9 @@ type Payload struct {
 	// ServerUDPPort is the UDP knock port.
 	ServerUDPPort uint16 `json:"udp_port"`
 
+	ServerHealthPort   uint16 `json:"health_port,omitempty"`
+	ServerHealthPubKey string `json:"health_pubkey,omitempty"`
+
 	// ServerPubKey is the base64-encoded Curve25519 public key of the server.
 	ServerPubKey string `json:"server_pubkey"`
 

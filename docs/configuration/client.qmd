@@ -14,6 +14,8 @@ profiles:
   default:
     server_host: "myserver.example.com"
     server_udp_port: 54154
+    server_health_port: 54154
+    server_health_pubkey: "base64-encoded-ed25519-health-public-key=="
     server_pubkey: "base64-encoded-curve25519-public-key=="
     private_key:   "base64-encoded-ed25519-private-key=="
     public_key:    "base64-encoded-ed25519-public-key=="
@@ -22,6 +24,8 @@ profiles:
   home:
     server_host: "home.example.com"
     server_udp_port: 54154
+    server_health_port: 54154
+    server_health_pubkey: "base64-encoded-ed25519-health-public-key=="
     server_pubkey: "base64-encoded-curve25519-public-key=="
     private_key:   "base64-encoded-ed25519-private-key=="
     public_key:    "base64-encoded-ed25519-public-key=="
@@ -38,6 +42,8 @@ used when no profile is specified on the command line.
 |-----|------|----------|-------------|
 | `server_host` | string | ✅ | Hostname or IP address of the openme server. |
 | `server_udp_port` | uint16 | ✅ | UDP port to send knock packets to. |
+| `server_health_port` | uint16 | — | TLS health TCP port; defaults to `server_udp_port`. |
+| `server_health_pubkey` | base64 | For health checks | Pinned server Ed25519 health public key (32 bytes). Distribute securely. |
 | `server_pubkey` | base64 | ✅ | Server's Curve25519 public key (32 bytes). Printed by `openme init` and embedded in `openme add` output. |
 | `private_key` | base64 | ✅ | **Secret.** Your Ed25519 private key (64 bytes). |
 | `public_key` | base64 | ✅ | Your Ed25519 public key (32 bytes). |

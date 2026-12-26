@@ -77,7 +77,8 @@ openme/
 │   │   ├── client/               outbound knock logic
 │   │   ├── config/               YAML config parsing & validation
 │   │   ├── crypto/               packet construction (Go canonical implementation)
-│   │   ├── firewall/             nft + iptables backends
+│   │   ├── firewall/             nft + iptables backends and expiring grants
+│   │   ├── health/               mutual-TLS text health protocol
 │   │   ├── qr/                   QR code generation / import
 │   │   └── server/               UDP listener, replay window, rule manager
 │   └── pkg/protocol/             shared protocol constants (port, version, sizes)
@@ -133,7 +134,7 @@ openme/
 └── docs/                         Quarto documentation site
     ├── _quarto.yml
     ├── index.qmd
-    ├── protocol/                 Wire format, cryptography, handshake, replay
+    ├── protocol/                 Knock protocol and authenticated health-check specification
     ├── configuration/            Server config, client config, firewall, NAT
     ├── getting-started/          Step-by-step setup guides
     ├── security/                 Threat model, key management
@@ -195,6 +196,20 @@ DEFAULT_UDP_PORT  = 54154
 DEFAULT_TIMEOUT   = 30s
 REPLAY_WINDOW     = 60s
 ```
+
+### Authenticated health protocol
+
+The Go server and CLI also implement a separate TLS 1.3 mutual-authenticated
+TCP health exchange, specified in `docs/protocol/health-check.qmd`. The client
+pins the server's separate Ed25519 health key, and the server authenticates the
+existing client Ed25519 key. After TLS, one LF-terminated `OPENME` request
+receives `MIOPEN expires_at=<RFC3339 UTC> remaining_ms=<integer>` or `KO`;
+the server closes the connection. Named response fields are order-independent,
+unknown fields are ignored, and duplicates are invalid. No SPA knock constants
+or packet bytes are changed. Firewall grants are checked by client and target
+IP and health checks never renew them. Existing configurations need
+`openme health-init` and secure client pin provisioning; there is no insecure
+fallback. Other client platforms do not yet implement this exchange.
 
 ---
 

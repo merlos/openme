@@ -309,7 +309,7 @@ Default:
 .TP
 .B \-\-check
 After each knock, wait briefly for the firewall rule to propagate and
-then verify the health port is reachable via TCP.
+then authenticate to the TLS health service and report the grant expiry.
 Can be combined with
 .B \-\-continuous
 to monitor connectivity on every knock.
@@ -319,15 +319,22 @@ to monitor connectivity on every knock.
 [\fIPROFILE\fR]
 [\fIOPTIONS\fR]
 .PP
-Check whether the server's TCP health port is reachable.
-The health port is only open after a successful knock and closes
-automatically when the
-.I knock_timeout
-expires.
+Authenticate to the server's TLS health service and report the active
+grant's scheduled expiry. The server and client verify pinned Ed25519 keys;
+the base firewall must filter the health port. A matching grant must be active.
+Existing TCP connections to other services may outlive the grant.
 .TP
 .B \-\-knock
 Perform a knock first, then check the health port.
-Validates the full SPA authentication round trip end\-to\-end.
+Checks the authenticated client's active grant after knocking.
+.PP
+Existing configurations can add a separate TLS identity with
+.BR "openme health-init" .
+Restart the server and securely distribute the printed public key as
+.B server_health_pubkey
+in each client profile. The optional
+.B server_health_port
+profile value defaults to the UDP port number.
 .
 .SS openme profiles \fR[\fINAME\fR]
 .B openme profiles
@@ -674,15 +681,22 @@ Default:
 [\fIPROFILE\fR]
 [\fIOPTIONS\fR]
 .PP
-Check whether the server's TCP health port is reachable.
-The health port is only open after a successful knock and closes
-automatically when the
-.I knock_timeout
-expires.
+Authenticate to the server's TLS health service and report the active
+grant's scheduled expiry. The server and client verify pinned Ed25519 keys;
+the base firewall must filter the health port. A matching grant must be active.
+Existing TCP connections to other services may outlive the grant.
 .TP
 .B \-\-knock
 Perform a knock first, then check the health port.
-Validates the full SPA authentication round trip end\-to\-end.
+Checks the authenticated client's active grant after knocking.
+.PP
+Existing configurations can add a separate TLS identity with
+.BR "openme health-init" .
+Restart the server and securely distribute the printed public key as
+.B server_health_pubkey
+in each client profile. The optional
+.B server_health_port
+profile value defaults to the UDP port number.
 .
 .SS openme profiles \fR[\fINAME\fR]
 .B openme profiles

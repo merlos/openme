@@ -43,18 +43,11 @@ func TestClientRecord_NoExpiry(t *testing.T) {
 	}
 }
 
-// TestHealthPortNotPermanent documents the key design invariant:
-// the server.Run method must not open any TCP listener of its own.
-// The health port is opened exclusively by the firewall manager after
-// a successful knock, for the duration of knock_timeout only.
-func TestHealthPortNotPermanent(t *testing.T) {
-	// This is a compile-time/design test: Options.HealthPort exists as
-	// metadata passed to the firewall injector in main, not as a TCP listener
-	// started by server.Run. We verify the Options struct has the field but
-	// that there is no runHealth method on Server (it was intentionally removed).
+// TestHealthPortOption verifies the configured TCP port is preserved.
+func TestHealthPortOption(t *testing.T) {
 	opts := &Options{
 		UDPPort:    54154,
-		HealthPort: 54154, // stored for firewall injection, not for binding
+		HealthPort: 54154,
 	}
 	if opts.HealthPort != opts.UDPPort {
 		t.Error("HealthPort should default to UDPPort")

@@ -7,7 +7,8 @@ keywords: [openme protocol, SPA wire format, single packet authentication spec, 
 
 This page is the authoritative specification of the openme wire protocol.
 It is intended for security researchers, developers implementing compatible
-clients, and anyone who wants to understand what happens on the wire.
+clients, and anyone who wants to understand what happens on the wire. The
+separate TCP status exchange is specified in [Authenticated Health Protocol](health-check.qmd).
 
 ## Design Goals
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +54,8 @@ type Backend interface {
 type activeSession struct {
 	entry SessionEntry
 	timer *time.Timer
+	// Each client has its own grant even when the underlying firewall rule is shared.
+	grants map[string]time.Time
 }
 
 // Manager wraps a Backend and handles automatic rule expiry.
@@ -97,9 +100,6 @@ func NewManager(backend Backend, timeout time.Duration, stateFile string, log *s
 // See https://openme.merlos.org/docs/configuration/server.html
 func (m *Manager) Open(clientName string, srcIP net.IP, ports []config.PortRule) error {
 	key := ruleKey(srcIP, ports)
-	now := time.Now()
-	expiresAt := now.Add(m.timeout)
-
 	// Build the session port list for state persistence.
 	sessionPorts := make([]SessionPortRule, len(ports))
 	for i, p := range ports {
@@ -109,51 +109,146 @@ func (m *Manager) Open(clientName string, srcIP net.IP, ports []config.PortRule)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Update last-seen regardless of whether a rule is already open.
-	m.lastSeen[clientName] = now
-
-	// Reset existing timer if present (repeated knock refreshes the window).
-	// Do NOT call backend.Open again — the rule is already in place.
+	// A refresh and expiry callback are serialized under the same lock.
 	if sess, ok := m.sessions[key]; ok {
+		now := time.Now()
+		expiresAt := now.Add(m.timeout)
+		m.lastSeen[clientName] = now
 		sess.entry.ExpiresAt = expiresAt
 		sess.entry.OpenedAt = now
+		sess.grants[clientName] = expiresAt
 		sess.timer.Reset(m.timeout)
-		m.log.Debug("firewall rule timer reset", "ip", srcIP, "timeout", m.timeout)
 		m.log.Info("firewall rule refreshed", "client", clientName, "ip", srcIP, "timeout", m.timeout)
 		m.persistState()
 		return nil
 	}
 
-	if err := m.backend.Open(srcIP, ports); err != nil {
-		return fmt.Errorf("opening firewall rules: %w", err)
+	// Install each physical rule only once for this IP. Different sessions can
+	// share it; duplicating iptables rules would leave a stale copy at expiry.
+	var toOpen []config.PortRule
+	seen := make(map[config.PortRule]bool)
+	for _, p := range ports {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		shared := false
+		for _, other := range m.sessions {
+			if other.entry.IP != srcIP.String() {
+				continue
+			}
+			for _, op := range other.entry.Ports {
+				if p.Port == op.Port && p.EndPort == op.EndPort && p.Proto == op.Proto {
+					shared = true
+					break
+				}
+			}
+			if shared {
+				break
+			}
+		}
+		if !shared {
+			toOpen = append(toOpen, p)
+		}
 	}
-
+	if len(toOpen) > 0 {
+		if err := m.backend.Open(srcIP, toOpen); err != nil {
+			// A backend can fail after installing some rules. These rules were not
+			// shared by existing sessions, so a best-effort rollback is safe.
+			if rollbackErr := m.backend.Close(srcIP, toOpen); rollbackErr != nil {
+				m.log.Error("rolling back firewall rules", "ip", srcIP, "err", rollbackErr)
+			}
+			return fmt.Errorf("opening firewall rules: %w", err)
+		}
+	}
+	now := time.Now()
+	expiresAt := now.Add(m.timeout)
+	m.lastSeen[clientName] = now
 	entry := SessionEntry{
 		ClientName: clientName,
-		IP:         srcIP.String(),
-		Ports:      sessionPorts,
-		OpenedAt:   now,
-		ExpiresAt:  expiresAt,
+		IP:         srcIP.String(), Ports: sessionPorts, OpenedAt: now, ExpiresAt: expiresAt,
 	}
-
-	timer := time.AfterFunc(m.timeout, func() {
-		if err := m.backend.Close(srcIP, ports); err != nil {
-			m.log.Error("auto-closing firewall rule", "ip", srcIP, "err", err)
-		} else {
-			m.log.Debug("firewall rule expired", "ip", srcIP, "ports", ports)
-			m.log.Info("IP removed from firewall", "client", clientName, "ip", srcIP)
-		}
-		m.mu.Lock()
-		delete(m.sessions, key)
-		m.persistState()
-		m.mu.Unlock()
-	})
-
-	m.sessions[key] = &activeSession{entry: entry, timer: timer}
+	sess := &activeSession{entry: entry, grants: map[string]time.Time{clientName: expiresAt}}
+	m.sessions[key] = sess
+	sess.timer = time.AfterFunc(m.timeout, func() { m.expireSession(key, clientName, srcIP, ports) })
 	m.persistState()
 
 	m.log.Debug("firewall rule opened", "client", clientName, "ip", srcIP, "ports", ports, "timeout", m.timeout)
 	return nil
+}
+
+// expireSession rechecks the deadline under the same lock as Open: a callback
+// already queued when a knock refreshes the rule must not close that rule.
+func (m *Manager) expireSession(key, clientName string, srcIP net.IP, ports []config.PortRule) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[key]
+	if !ok {
+		return
+	}
+	if remaining := time.Until(sess.entry.ExpiresAt); remaining > 0 {
+		sess.timer.Reset(remaining)
+		return
+	}
+	// Keep shared rules until the last session expires: nft deletes all matches.
+	var closing []config.PortRule
+	seen := make(map[config.PortRule]bool)
+	for _, p := range ports {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		shared := false
+		for otherKey, other := range m.sessions {
+			if otherKey == key || other.entry.IP != srcIP.String() {
+				continue
+			}
+			for _, op := range other.entry.Ports {
+				if p.Port == op.Port && p.EndPort == op.EndPort && p.Proto == op.Proto {
+					shared = true
+					break
+				}
+			}
+			if shared {
+				break
+			}
+		}
+		if !shared {
+			closing = append(closing, p)
+		}
+	}
+	if err := m.backend.Close(srcIP, closing); err != nil {
+		m.log.Error("auto-closing firewall rule", "ip", srcIP, "err", err)
+	} else {
+		m.log.Info("IP removed from firewall", "client", clientName, "ip", srcIP)
+	}
+	delete(m.sessions, key)
+	m.persistState()
+}
+
+// HealthExpiry returns the authenticated client's active health grant for the
+// connecting IP, or false if no matching, unexpired rule was installed.
+// Example: expiry, ok := manager.HealthExpiry("alice", net.ParseIP("192.0.2.1"), 54154).
+// See https://openme.merlos.org/docs/protocol/health-check.html.
+func (m *Manager) HealthExpiry(clientName string, ip net.IP, port uint16) (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var latest time.Time
+	for _, sess := range m.sessions {
+		if !ip.Equal(net.ParseIP(sess.entry.IP)) {
+			continue
+		}
+		expiry, ok := sess.grants[clientName]
+		if !ok || !expiry.After(time.Now()) {
+			continue
+		}
+		for _, p := range sess.entry.Ports {
+			if p.Proto == "tcp" && p.Port == port && p.EndPort == 0 && expiry.After(latest) {
+				latest = expiry
+			}
+		}
+	}
+	return latest, !latest.IsZero()
 }
 
 // Sessions returns a point-in-time snapshot of the current manager state:
@@ -221,7 +316,7 @@ func (m *Manager) CloseAll(ctx context.Context) {
 func ruleKey(ip net.IP, ports []config.PortRule) string {
 	key := ip.String()
 	for _, p := range ports {
-		key += fmt.Sprintf(":%s/%d", p.Proto, p.Port)
+		key += fmt.Sprintf(":%s/%d-%d", p.Proto, p.Port, p.EndPort)
 	}
 	return key
 }
@@ -596,24 +691,20 @@ func (b *NFTablesBackend) Close(srcIP net.IP, ports []config.PortRule) error {
 	// For simplicity we use a shell pipeline here; a full nft library
 	// (e.g. google/nftables) would be used in production.
 	for _, p := range ports {
-		var grepPat string
+		pattern := fmt.Sprintf(`saddr %s %s dport %s accept comment "openme"`, srcIP.String(), p.Proto, nftPortDport(p))
+		interfaceFilter := ""
 		if b.Interface != "" {
-			grepPat = fmt.Sprintf(`iifname.*%s.*saddr %s.*dport %s`,
-				b.Interface, srcIP.String(), nftPortDport(p))
-		} else {
-			grepPat = fmt.Sprintf(`saddr %s.*dport %s`, srcIP.String(), nftPortDport(p))
+			interfaceFilter = "grep -F -- " + shellQuote(`iifname "`+b.Interface+`"`) + " | "
 		}
-		script := fmt.Sprintf(
-			`nft -a list chain inet filter openme 2>/dev/null | `+
-				`grep '%s' | `+
-				`awk '{print $NF}' | `+
-				`xargs -r -I{} nft delete rule inet filter openme handle {}`,
-			grepPat,
-		)
+		script := `nft -a list chain inet filter openme 2>/dev/null | ` + interfaceFilter +
+			`grep -F -- ` + shellQuote(pattern) + ` | ` +
+			`awk '{print $NF}' | xargs -r -I{} nft delete rule inet filter openme handle {}`
 		_ = runCmd(b.Log, "sh", "-c", script)
 	}
 	return nil
 }
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
 // ensureChain creates the inet filter table, the base input chain (if absent),
 // and the openme chain if they do not exist. The input chain is created with

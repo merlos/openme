@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"testing"
-	"time"
 
 	"github.com/merlos/openme/cli/internal/client"
 	internlcrypto "github.com/merlos/openme/cli/internal/crypto"
@@ -97,14 +96,7 @@ func TestBuildPacket_NoPortField(t *testing.T) {
 	_ = opts
 }
 
-func TestHealthCheck_NoServer(t *testing.T) {
-	// Port 1 is almost certainly not open; should return false quickly.
-	if client.HealthCheck("127.0.0.1", 1, 200*time.Millisecond) {
-		t.Error("HealthCheck should return false when no server is listening")
-	}
-}
-
-func TestKnockAndHealthCheck(t *testing.T) {
+func TestKnockSend(t *testing.T) {
 	opts := buildTestOptions(t, nil)
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -116,21 +108,6 @@ func TestKnockAndHealthCheck(t *testing.T) {
 		t.Fatalf("Knock: %v", err)
 	}
 
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tcp.Close()
-	port := uint16(tcp.Addr().(*net.TCPAddr).Port)
-	go func() {
-		conn, err := tcp.Accept()
-		if err == nil {
-			conn.Close()
-		}
-	}()
-	if !client.HealthCheck("127.0.0.1", port, time.Second) {
-		t.Fatal("health check should succeed on listening TCP port")
-	}
 }
 
 func TestBuildPacketInvalidServerKey(t *testing.T) {
