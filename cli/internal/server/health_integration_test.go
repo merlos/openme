@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,14 +29,18 @@ func TestServerHealthListenerStartupFailures(t *testing.T) {
 	if err := New(&Options{ReplayWindow: time.Minute, Log: log, HealthCertificate: &cert}).Run(context.Background()); err == nil {
 		t.Fatal("missing grant lookup accepted")
 	}
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	// Match the server's wildcard listener so the port conflict is portable.
+	occupied, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer occupied.Close()
 	port := uint16(occupied.Addr().(*net.TCPAddr).Port)
-	if err := New(&Options{ReplayWindow: time.Minute, Log: log, HealthPort: port, HealthCertificate: &cert, HealthGrant: func(string, net.IP) (time.Time, bool) { return time.Time{}, false }}).Run(context.Background()); err == nil {
-		t.Fatal("occupied health port accepted")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = New(&Options{ReplayWindow: time.Minute, Log: log, HealthPort: port, HealthCertificate: &cert, HealthGrant: func(string, net.IP) (time.Time, bool) { return time.Time{}, false }}).Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "listening for health checks:") {
+		t.Fatalf("expected occupied health port error, got %v", err)
 	}
 }
 
